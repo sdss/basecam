@@ -50,6 +50,13 @@
   * The instances of `FITSModel` created without a context do not share the same one.
   * `Exposure.add_hdu()` with `index=0` adds the HDU at the beginning.
   * `subprocess_run_async()` and `gzip_async()` fail if the process is terminated by a signal.
+* [#59](https://github.com/sdss/basecam/pull/59):
+  * `CameraSystem.disconnect()` disconnects and removes all the cameras. Previously it only stopped the camera poller.
+  * `expose --count` with `--num` increases the number for each image, and fails before exposing if used with `--filename`. Previously all the images had the same name and only the first one was written.
+  * Changing the extensions or header model of `Exposure.fits_model` does not affect other exposures.
+  * Write `CAMNAME`, `CAMUID`, `VCAM`, and `BASECAMV` always as strings. For other cards, integers with leading zeros, such as `0012`, are not cast.
+  * Add the event `EXPOSURE_WRITE_FAILED`.
+  * The documentation refers to the `connection` section of the camera configuration and `BaseCamera.camera_params`, instead of `connection_params` and `camera_config`.
 
 ### ⚙️ Engineering
 

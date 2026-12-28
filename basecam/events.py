@@ -36,6 +36,7 @@ class CameraEvent(enum.Enum):
     EXPOSURE_FAILED = "failed"
     EXPOSURE_WRITING = "writing"
     EXPOSURE_WRITTEN = "written"
+    EXPOSURE_WRITE_FAILED = "write_failed"
     EXPOSURE_POST_PROCESSING = "post_processing"
     EXPOSURE_POST_PROCESS_DONE = "post_process_done"
     EXPOSURE_POST_PROCESS_FAILED = "post_process_failed"

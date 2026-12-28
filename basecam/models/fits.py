@@ -77,7 +77,16 @@ class FITSModel(list):
             self.append(Extension(data="raw", name="DATA"))
 
     def copy(self: T) -> T:
-        return copy(self)
+        """Returns a copy of the model.
+
+        The extensions and their header models are also copied, so they can be changed
+        without affecting the original. The context, cards, and data are shared.
+        """
+
+        new_model = copy(self)
+        new_model[:] = [extension.copy() for extension in self]
+
+        return new_model
 
     def to_hdu(
         self,
@@ -171,6 +180,16 @@ class Extension(object):
 
     def __repr__(self):
         return f"<Extension (name={self.name!r}, compressed={self.compressed})>"
+
+    def copy(self) -> Extension:
+        """Returns a copy of the extension and its header model."""
+
+        new_extension = copy(self)
+        new_extension._compression_params = self._compression_params.copy()
+        if self.header_model is not None:
+            new_extension.header_model = self.header_model.copy()
+
+        return new_extension
 
     def to_hdu(
         self,
@@ -275,6 +294,16 @@ class HeaderModel(list):
 
     def __repr__(self):
         return f"<HeaderModel {list.__repr__(self)!s}>"
+
+    def copy(self) -> HeaderModel:
+        """Returns a copy of the header model and its card groups."""
+
+        new_model = copy(self)
+        new_model[:] = [
+            copy(card) if isinstance(card, CardGroup) else card for card in self
+        ]
+
+        return new_model
 
     def _process_input(self, input_card: _CardTypes) -> _CardTypes:
         """Processes the input and converts it into a valid card."""

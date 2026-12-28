@@ -421,19 +421,22 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
         for camera in self.cameras:
             if camera.name == name or camera.uid == uid:
                 await camera.disconnect()
-                self.cameras.remove(camera)
-
-                self.log(f"removed camera {camera.name!r}.")
-
-                # Notify event
-                self.notifier.notify(
-                    CameraSystemEvent.CAMERA_REMOVED,
-                    {"uid": camera.uid, "name": camera.name},
-                )
+                self._forget_camera(camera)
 
                 return
 
         raise ValueError(f"camera {name} is not connected.")
+
+    def _forget_camera(self, camera: _T_BaseCamera):
+        """Removes a camera that has been disconnected from the list of cameras."""
+
+        self.cameras.remove(camera)
+        self.log(f"removed camera {camera.name!r}.")
+
+        self.notifier.notify(
+            CameraSystemEvent.CAMERA_REMOVED,
+            {"uid": camera.uid, "name": camera.name},
+        )
 
     def get_camera(
         self,
@@ -507,10 +510,24 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
         return self.loop.create_task(self.remove_camera(uid=uid))
 
     async def disconnect(self):
-        """Shuts down the system."""
+        """Shuts down the system.
+
+        Stops the camera poller, and disconnects and removes all the cameras. If a
+        camera cannot be disconnected, logs the error and keeps it in `.cameras`.
+        """
 
         if self._camera_poller and self._camera_poller.running:
             await self.stop_camera_poller()
+
+        for camera in list(self.cameras):
+            try:
+                # The camera may have already been disconnected by the user.
+                if camera.connected:
+                    await camera.disconnect()
+            except Exception as err:
+                self.log(f"failed to disconnect camera {camera.name!r}: {err!r}", ERROR)
+            else:
+                self._forget_camera(camera)
 
         self.running = False
 
@@ -875,6 +892,10 @@ class BaseCamera(LoggerMixIn, metaclass=abc.ABCMeta):
             try:
                 await exposure.write()
             except Exception as err:
+                self.notify(
+                    CameraEvent.EXPOSURE_WRITE_FAILED,
+                    {"filename": filename, "error": str(err)},
+                )
                 raise ExposureError(f"Failed writing image to disk: {err}")
 
             self.notify(CameraEvent.EXPOSURE_WRITTEN, {"filename": filename})

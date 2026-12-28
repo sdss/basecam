@@ -431,9 +431,12 @@ async def test_expose_write_fails(camera, tmp_path):
         await camera.expose(1, write=True, filename=filename)
     assert filename.read_bytes() == b""
 
-    # There is not an event for this failure. The last one is that it's writing.
     await asyncio.sleep(0.01)
-    assert camera.events[-1][0] == CameraEvent.EXPOSURE_WRITING
+    event, payload = camera.events[-1]
+    assert event == CameraEvent.EXPOSURE_WRITE_FAILED
+    assert payload["name"] == "test_camera"
+    assert payload["filename"] == os.path.realpath(filename)
+    assert "already exists" in payload["error"]
 
 
 async def test_expose_no_exptime(camera):
