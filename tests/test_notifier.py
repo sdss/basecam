@@ -156,3 +156,29 @@ async def test_listener_wait_for_timeout(camera_system, listener):
     assert result is False
 
     await task
+
+
+async def test_listener_wait_until_processed(listener):
+    events = []
+    listener.register_callback(lambda event, payload: events.append(payload))
+
+    for ii in range(5):
+        listener.put_nowait((CameraSystemEvent.CAMERA_ADDED, ii))
+
+    assert events == []
+    assert await listener.wait_until_processed(timeout=1) is True
+    assert events == [0, 1, 2, 3, 4]
+
+    # Nothing to wait for.
+    assert await listener.wait_until_processed(timeout=1) is True
+
+
+async def test_listener_wait_until_processed_timeout(listener):
+    await listener.stop_listening()
+    listener.put_nowait((CameraSystemEvent.CAMERA_ADDED, {}))
+
+    assert await listener.wait_until_processed(timeout=0.01) is False
+
+    # The events that were purged do not count.
+    await listener.start_listening()
+    assert await listener.wait_until_processed(timeout=1) is True

@@ -1,5 +1,18 @@
 # Changelog
 
+## Next release
+
+### 🚀 New
+
+* [#46](https://github.com/sdss/basecam/pull/46): Add `EventListener.wait_until_processed()`.
+
+### ✨ Improved
+
+* [#46](https://github.com/sdss/basecam/pull/46):
+  * Prepare the images in a local temporary directory and copy them once to their destination, without blocking the event loop. This is faster when writing to a network volume, and images are not visible until they are complete. The time that each step takes is logged.
+  * The `expose` command does not wait 0.5 seconds after the exposure to output the last messages. It now finishes as soon as they have been output.
+
+
 ## 0.8.2 - August 10, 2025
 
 ### ✨ Improved

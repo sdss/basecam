@@ -15,7 +15,9 @@ import pathlib
 import re
 import shutil
 import tempfile
+import uuid
 import warnings
+from time import perf_counter
 
 from typing import Callable, List, Optional, Tuple, Union
 
@@ -36,6 +38,50 @@ from .utils import gzip_async
 
 
 __all__ = ["Exposure", "ImageNamer"]
+
+
+def _write_hdulist(hdulist: HDUList, path: str, checksum: bool = True):
+    """Writes an HDU list to a (local) file and fixes the compressed headers."""
+
+    hdulist.writeto(path, checksum=checksum)
+
+    # Horrible hack to try to fix compressed headers. This rewrites the entire file.
+    with fits.open(path, mode="update") as update_hdu:
+        for ext in update_hdu:
+            if "BSCALE" in ext.header:
+                BSCALE = ext.header.pop("BSCALE", 1)
+                BZERO = ext.header.pop("BZERO", 2**15)
+                ext.header["BSCALE"] = BSCALE
+                ext.header["BZERO"] = BZERO
+
+
+def _check_overwrite(filename: str, overwrite: bool):
+    """Raises an error if the file exists and it should not be overwritten."""
+
+    # Compressed files have always been overwritten.
+    if not overwrite and not filename.endswith(".gz") and os.path.exists(filename):
+        raise OSError(f"File {filename!r} already exists.")
+
+
+def _copy_to_destination(path: str, filename: str, overwrite: bool = False):
+    """Copies a file to its final location, where it appears already complete."""
+
+    dirname = os.path.realpath(os.path.dirname(filename))
+    os.makedirs(dirname, exist_ok=True)
+
+    # The temporary file must be in the same directory for the renaming to be atomic.
+    # Do not use the name of the image, which could match the pattern of an image namer.
+    tmp_path = os.path.join(dirname, f".{uuid.uuid4().hex}.tmp")
+
+    try:
+        # copyfile() does not copy the permissions. As for any new file, those
+        # depend on the umask and the directory.
+        shutil.copyfile(path, tmp_path)
+        _check_overwrite(filename, overwrite)
+        os.replace(tmp_path, os.path.join(dirname, os.path.basename(filename)))
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 class Exposure(object):
@@ -179,6 +225,11 @@ class Exposure(object):
     ) -> HDUList:
         """Writes the image to disk.
 
+        The file is prepared in a local temporary directory (which can be changed with
+        the environment variable ``TMPDIR``) and then copied to its destination. This
+        is faster when the destination is a network volume, and the image is never
+        visible there until it is complete.
+
         Parameters
         ----------
         filename
@@ -207,47 +258,14 @@ class Exposure(object):
         if not filename:
             raise ExposureError("filename not set.")
 
-        hdulist = self.to_hdu(context=context)
-
-        dirname = os.path.realpath(os.path.dirname(filename))
-        os.makedirs(dirname, exist_ok=True)
-
-        loop = asyncio.get_event_loop()
-
         filename = str(filename)
+
+        hdulist = self.to_hdu(context=context)
 
         for ntry in range(2):
             try:
-                if filename.endswith(".gz"):
-                    # We compress in a local temporary file, which is faster when we are
-                    # going to save a file across the network.
-                    tmp_name = tempfile.NamedTemporaryFile(suffix=".gz").name
-
-                    # Astropy compresses with gzip -9 which takes forever.
-                    # Instead we compress manually with -1, which is still pretty good.
-                    writeto_partial = functools.partial(
-                        hdulist.writeto,
-                        tmp_name[:-3],
-                        overwrite=overwrite,
-                        checksum=checksum,
-                    )
-                    await loop.run_in_executor(None, writeto_partial)
-                    await gzip_async(tmp_name[:-3], complevel=1)
-
-                    shutil.move(tmp_name, filename)
-
-                else:
-                    writeto_partial = functools.partial(
-                        hdulist.writeto,
-                        filename,
-                        overwrite=overwrite,
-                        checksum=checksum,
-                    )
-
-                    await loop.run_in_executor(None, writeto_partial)
-
+                await self._write_internal(hdulist, filename, overwrite, checksum)
                 break
-
             except Exception as err:
                 if ntry == 0 and retry is True:
                     warnings.warn(
@@ -257,21 +275,60 @@ class Exposure(object):
                 else:
                     raise ExposureError(f"Failed writing exposure to disk: {err}")
 
-        # Horrible hack to try to fix compressed headers.
-        update_hdu = fits.open(filename, mode="update")
-        for ext in update_hdu:
-            try:
-                if "BSCALE" in ext.header:
-                    BSCALE = ext.header.pop("BSCALE", 1)
-                    BZERO = ext.header.pop("BZERO", 2**15)
-                    ext.header["BSCALE"] = BSCALE
-                    ext.header["BZERO"] = BZERO
-            except Exception:
-                raise
-                pass
-        update_hdu.close()
-
         return hdulist
+
+    async def _write_internal(
+        self,
+        hdulist: HDUList,
+        filename: str,
+        overwrite: bool,
+        checksum: bool,
+    ):
+        """Prepares the file in a local directory and copies it to its destination."""
+
+        loop = asyncio.get_running_loop()
+
+        _check_overwrite(filename, overwrite)
+
+        with tempfile.TemporaryDirectory(prefix="basecam-") as tmp_dir:
+            t0 = perf_counter()
+
+            # Astropy compresses with gzip -9 which takes forever.
+            # Instead we compress manually with -1, which is still pretty good.
+            is_gzip = filename.endswith(".gz")
+            basename = os.path.basename(filename)
+            tmp_path = os.path.join(tmp_dir, basename[:-3] if is_gzip else basename)
+
+            write_partial = functools.partial(
+                _write_hdulist,
+                hdulist,
+                tmp_path,
+                checksum=checksum,
+            )
+            await loop.run_in_executor(None, write_partial)
+
+            if is_gzip:
+                await gzip_async(tmp_path, complevel=1)
+                tmp_path += ".gz"
+
+            t1 = perf_counter()
+
+            copy_partial = functools.partial(
+                _copy_to_destination,
+                tmp_path,
+                filename,
+                overwrite=overwrite,
+            )
+            await loop.run_in_executor(None, copy_partial)
+
+            t2 = perf_counter()
+
+        logger = getattr(self.camera, "logger", None)
+        if logger:
+            logger.info(
+                f"Image {basename} prepared in {t1 - t0:.3f} s "
+                f"and copied in {t2 - t1:.3f} s."
+            )
 
 
 class ImageNamer(object):

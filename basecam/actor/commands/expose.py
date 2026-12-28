@@ -274,11 +274,10 @@ async def expose(
             command.error(err)
             results = (False,)
         finally:
-            # Wait a bit to allow leftover messages sent by the notifier to be output.
-            # TODO: this can be improved by checking EXPOSURE_STATE and confirming that
-            # all EXPOSURE_WRITTEN has been output for all the cameras (assuming no
-            # failures).
-            await asyncio.sleep(0.5)
+            # Wait until the messages sent by the notifier have been output, including
+            # the filenames. This should be immediate, but do not block forever.
+            if not await command.actor.listener.wait_until_processed(timeout=5):
+                command.warning("Timed out waiting for the camera events.")
 
             # Remove the listener.
             command.actor.listener.remove_callback(report_exposure_state_partial)
