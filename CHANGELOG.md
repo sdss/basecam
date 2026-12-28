@@ -16,6 +16,21 @@
   * Prepare the images in a local temporary directory and copy them once to their destination, without blocking the event loop. This is faster when writing to a network volume, and images are not visible until they are complete. The time that each step takes is logged.
   * The `expose` command does not wait 0.5 seconds after the exposure to output the last messages. It now finishes as soon as they have been output.
 
+### 🔧 Fixed
+
+* [#55](https://github.com/sdss/basecam/pull/55):
+  * Reading the binning of several cameras with `binning` does not set the binning of the first one in the others.
+  * `shutter --close` reports that the shutter is closed.
+  * `temperature 0` sets the temperature instead of reporting it.
+  * `temperature` fails if there is an unexpected error, and outputs a warning if the set point is replaced before reaching it. `CoolerMixIn.set_temperature()` returns `False` in that case, instead of being cancelled, and `True` if it reached the temperature.
+  * Write NaN and infinite values as strings in the header. Previously the image was not written.
+  * Keep the checksums in `uint16` compressed images with `astropy` 7 and later, and store `BSCALE` and `BZERO` at the end of the header.
+  * An error in the callback of an `EventListener` does not stop the listener.
+  * An event filtered out by a listener is sent to the other listeners.
+  * `BaseCamera.disconnect()` sets `connected` to `False`. The `reconnect` command accepts cameras that are not connected.
+  * A camera that cannot be added or removed does not prevent the camera poller from handling the others.
+  * `expose` waits for all the cameras if there is an unexpected error in one of them, and outputs the error.
+
 ### ⚙️ Engineering
 
 * [#47](https://github.com/sdss/basecam/pull/47):

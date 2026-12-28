@@ -73,7 +73,7 @@ Cooler mixin
 
 As we saw earlier, the `.CoolerMixIn` can be used to retrieve the CCD temperature and interface with the cooling system to set the desired set point. The mixin defines two abstract methods: `._get_temperature_internal` which returns the temperature from the camera, and `._set_temperature_internal` which accepts a temperature value and set the camera set point.
 
-The mixin provides to public methods: `.get_temperature` and `.set_temperature`. `.set_temperature` will block asynchronously until the temperature has been reached.
+The mixin provides to public methods: `.get_temperature` and `.set_temperature`. `.set_temperature` will block asynchronously until the temperature has been reached, and then return `True`. If the set point is changed before that, it returns `False`.
 
 Image area mixin
 ^^^^^^^^^^^^^^^^

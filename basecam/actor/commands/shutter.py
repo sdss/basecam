@@ -51,7 +51,7 @@ async def shutter(command, cameras, shutter_position):
                 command.info(
                     shutter=dict(
                         camera=camera.name,
-                        shutter="open" if shutter_position else "closed",
+                        shutter="open" if shutter_position == "open" else "closed",
                     )
                 )
             except CameraError as ee:

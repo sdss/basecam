@@ -33,7 +33,13 @@ __all__ = ["reconnect"]
 async def reconnect(command, cameras, timeout):
     """Reconnects a camera."""
 
-    cameras = get_cameras(command, cameras=cameras, fail_command=True)
+    # Accept cameras that are not connected, for example if a reconnection failed.
+    cameras = get_cameras(
+        command,
+        cameras=cameras,
+        check_cameras=False,
+        fail_command=True,
+    )
     if not cameras:  # pragma: no cover
         return
 

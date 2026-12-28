@@ -36,7 +36,7 @@ async def temperature(command, cameras, temperature):
     temperature_tasks = []
 
     for camera in cameras:
-        if not temperature:
+        if temperature is None:
             command.info(
                 temperature=dict(
                     camera=camera.name,
@@ -46,15 +46,22 @@ async def temperature(command, cameras, temperature):
         else:
             temperature_tasks.append(camera.set_temperature(temperature))
 
-    if not temperature:
+    if temperature is None:
         return command.finish()
 
     results = await asyncio.gather(*temperature_tasks, return_exceptions=True)
     failed = False
+    replaced = False
     for ii, result in enumerate(results):
-        if isinstance(result, CameraError):
-            command.error(error=dict(camera=cameras[ii].name, error=str(result)))
+        if isinstance(result, BaseException):
+            # CameraError already has a complete message.
+            error = str(result) if isinstance(result, CameraError) else repr(result)
+            command.error(error=dict(camera=cameras[ii].name, error=error))
             failed = True
+        elif result is False:
+            name = cameras[ii].name
+            command.warning(text=f"the set point of camera {name!r} was replaced.")
+            replaced = True
         else:
             command.info(
                 temperature=dict(
@@ -65,5 +72,7 @@ async def temperature(command, cameras, temperature):
 
     if failed:
         return command.fail("one or more cameras failed to set temperature.")
+    elif replaced:
+        return command.finish("the set point of one or more cameras was replaced.")
     else:
         return command.finish("all cameras have reached their set points.")

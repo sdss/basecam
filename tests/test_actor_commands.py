@@ -381,11 +381,7 @@ async def test_set_shutter(actor, shutter_position):
     ("option", "reported"),
     [
         ("open", "open"),
-        pytest.param(
-            "close",
-            "closed",
-            marks=bug("shutter --close reports that the shutter is open"),
-        ),
+        ("close", "closed"),
     ],
 )
 async def test_set_shutter_reports_position(actor, option, reported):
@@ -557,6 +553,19 @@ async def test_reconnect_keywords(actor):
     assert "camera 'test_camera' was reconnected." in actor.mock_replies
 
 
+async def test_reconnect_after_failure(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    connect = mocker.patch.object(
+        camera, "_connect_internal", side_effect=CameraConnectionError
+    )
+    assert (await actor.invoke_mock_command("reconnect")).status.did_fail
+    assert camera.connected is False
+
+    connect.side_effect = None
+    assert (await actor.invoke_mock_command("reconnect")).status.did_succeed
+    assert camera.connected is True
+
+
 async def test_reconnect_calls_camera(actor, mocker):
     camera = actor.camera_system.cameras[0]
     disconnect = mocker.spy(camera, "_disconnect_internal")
@@ -664,17 +673,18 @@ async def test_expose_one_camera_fails(actor, second_camera, mocker):
     assert [ff["camera"] for ff in get_keyword(actor, "filename")] == ["test_camera"]
 
 
-@bug("the errors in the post-process callback are not output")
 async def test_expose_post_process_callback_error(actor, mocker):
     callback = mocker.AsyncMock(side_effect=RuntimeError("callback error"))
     actor.context_obj["post_process_callback"] = callback
     command = await actor.invoke_mock_command("expose 1")
 
     assert command.status.did_fail
-    assert SCHEMA_ERROR not in str(get_keyword(actor, "error"))
+    assert {
+        "camera": "test_camera",
+        "error": "RuntimeError('callback error')",
+    } in get_keyword(actor, "error")
 
 
-@bug("expose finishes while other cameras expose if there is an unexpected error")
 async def test_expose_waits_for_all_cameras(actor, second_camera, mocker):
     finish = asyncio.Event()
     expose_internal = second_camera._expose_internal
@@ -755,22 +765,23 @@ async def test_set_temperature_values(actor, fast_sleep, temperature):
     assert actor.camera_system.cameras[0].temperature == float(temperature)
 
 
-@bug("temperature 0 reports the temperature instead of setting it")
 async def test_set_temperature_zero(actor, fast_sleep):
     await actor.invoke_mock_command("temperature 0")
     assert actor.camera_system.cameras[0].temperature == 0
 
 
-@bug("temperature succeeds if there is an error that is not a CameraError")
 async def test_set_temperature_unexpected_error(actor, mocker):
     camera = actor.camera_system.cameras[0]
     mocker.patch.object(camera, "_set_temperature_internal", side_effect=OSError)
 
     command = await actor.invoke_mock_command("temperature 10")
     assert command.status.did_fail
+    assert get_keyword(actor, "error")[0] == {
+        "camera": "test_camera",
+        "error": "OSError()",
+    }
 
 
-@bug("temperature reports that it reached a set point that was replaced")
 async def test_set_temperature_replaced(actor, mocker):
     camera = actor.camera_system.cameras[0]
     mocker.patch.object(camera, "_set_temperature_internal")  # It never gets there.
@@ -786,6 +797,9 @@ async def test_set_temperature_replaced(actor, mocker):
     text = "all cameras have reached their set points."
     assert get_keyword(actor, "text").count(text) == 1
 
+    assert first.status.did_succeed
+    assert "the set point of camera 'test_camera' was replaced." in actor.mock_replies
+
 
 async def test_get_temperature_two_cameras(actor, second_camera):
     second_camera.temperature = -5
@@ -797,7 +811,6 @@ async def test_get_temperature_two_cameras(actor, second_camera):
     ]
 
 
-@bug("reading the binning of several cameras sets the binning of the first in all")
 async def test_get_binning_two_cameras(actor, second_camera):
     actor.camera_system.cameras[0]._binning = (4, 2)
     await actor.invoke_mock_command("binning")

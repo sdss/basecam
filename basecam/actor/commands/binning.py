@@ -34,12 +34,13 @@ async def binning(command, cameras, binning):
     failed = False
     for camera in cameras:
         if not binning:
-            binning = list(await camera.get_binning())
+            # Do not reuse binning or it would be set in the remaining cameras.
+            current = list(await camera.get_binning())
             command.info(
                 binning=dict(
                     camera=camera.name,
-                    horizontal=binning[0],
-                    vertical=binning[1],
+                    horizontal=current[0],
+                    vertical=current[1],
                 )
             )
         else:

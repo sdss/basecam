@@ -317,12 +317,20 @@ async def test_disconnect_events(camera, mocker):
     ]
 
 
-@bug("a camera is still marked as connected after disconnecting it")
 async def test_disconnect_connected(camera):
     await camera.disconnect()
     assert camera.connected is False
 
     await camera.connect()
+    assert camera.connected is True
+
+
+async def test_disconnect_fails_connected(camera, mocker):
+    mocker.patch.object(
+        camera, "_disconnect_internal", side_effect=CameraConnectionError
+    )
+    with pytest.raises(CameraConnectionError):
+        await camera.disconnect()
     assert camera.connected is True
 
 

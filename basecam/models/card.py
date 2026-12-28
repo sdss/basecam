@@ -18,6 +18,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Union, cast
 
 import astropy.io.fits
 import astropy.wcs
+import numpy
 
 from basecam import __version__
 
@@ -33,6 +34,15 @@ __all__ = [
     "WCSCards",
     "DEFAULT_CARDS",
 ]
+
+
+def _to_valid_value(value: Any) -> Any:
+    """Converts NaN and infinite values to strings, since FITS does not allow them."""
+
+    if isinstance(value, (float, numpy.floating)) and not numpy.isfinite(value):
+        return str(value)
+
+    return value
 
 
 class EvaluatedCard(NamedTuple):
@@ -261,11 +271,14 @@ class Card(object):
                     rendered_value = int(rendered_value)
                 except ValueError:
                     try:
-                        rendered_value = float(rendered_value)
+                        # Keep the original string if the value is NaN or infinite.
+                        float_value = float(rendered_value)
+                        if numpy.isfinite(float_value):
+                            rendered_value = float_value
                     except ValueError:
                         pass
 
-        return EvaluatedCard(self.name, rendered_value, self.comment)
+        return EvaluatedCard(self.name, _to_valid_value(rendered_value), self.comment)
 
 
 class CardGroup(list):
@@ -447,6 +460,8 @@ class MacroCard(object, metaclass=abc.ABCMeta):
                 new_cards.append(card.evaluate(exposure, context=context))
             elif isinstance(card, CardGroup):
                 new_cards += card.evaluate(exposure, context=context)
+            elif isinstance(card, (tuple, list)):
+                new_cards.append(tuple(_to_valid_value(item) for item in card))
             else:
                 new_cards.append(card)
         return new_cards
