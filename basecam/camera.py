@@ -121,7 +121,7 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
 
         logger_name = self.__class__.__name__.upper()
         self.log_header = log_header or f"[{logger_name.upper()}]: "
-        self.logger = logger or cast(SDSSLogger, get_logger(logger_name))
+        self.logger = logger or get_logger(logger_name)
 
         if verbose:
             self.logger.sh.setLevel(int(verbose))

@@ -1,11 +1,11 @@
 basecam
 =======
 
-![Versions](https://img.shields.io/badge/python-3.8-blue)
+![Versions](https://img.shields.io/badge/python-3.10%20|%203.11%20|%203.12%20|%203.13%20|%203.14%20|%203.15-blue)
 [![PyPI version](https://badge.fury.io/py/sdss-basecam.svg)](https://badge.fury.io/py/sdss-basecam)
 [![Documentation Status](https://readthedocs.org/projects/sdss-basecam/badge/?version=latest)](https://sdss-basecam.readthedocs.io/en/latest/?badge=latest)
 [![Test](https://github.com/sdss/basecam/actions/workflows/test.yml/badge.svg)](https://github.com/sdss/basecam/actions/workflows/test.yml)
-[![Coverage Status](https://codecov.io/gh/sdss/basecam/branch/master/graph/badge.svg)](https://codecov.io/gh/sdss/basecam)
+[![Coverage Status](https://codecov.io/gh/sdss/basecam/branch/main/graph/badge.svg)](https://codecov.io/gh/sdss/basecam)
 
 ``basecam`` provides a wrapper around CCD camera APIs with an SDSS-style TCP/IP actor. The main benefits of using `basecam` are:
 

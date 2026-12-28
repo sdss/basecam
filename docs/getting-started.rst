@@ -8,7 +8,7 @@ Installation
 
     pip install --upgrade sdss-basecam
 
-To install from source, develop, or report an issue, visit ``basecam``'s `GitHub repository <https://github.com/sdss/basecam>`__. ``basecam`` uses `poetry <https://python-poetry.org/>`__ for development.
+To install from source, develop, or report an issue, visit ``basecam``'s `GitHub repository <https://github.com/sdss/basecam>`__. ``basecam`` uses `uv <https://docs.astral.sh/uv/>`__ for development.
 
 Basic concepts
 --------------

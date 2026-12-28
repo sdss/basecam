@@ -6,6 +6,8 @@
 # @Filename: test_actor_legacy.py
 # @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
 
+import os
+
 import pytest
 
 import clu.testing
@@ -16,7 +18,8 @@ from basecam.actor import BaseCameraActor
 from .conftest import CameraSystemTester, VirtualCamera
 
 
-class ActorLegacyTest(BaseCameraActor, LegacyActor):
+# See the comment in CameraActor.
+class ActorLegacyTest(BaseCameraActor, LegacyActor):  # ty: ignore[incompatible-method-override]
     pass
 
 
@@ -30,10 +33,10 @@ async def actor_setup(config):
     """
     camera_system = CameraSystemTester(VirtualCamera, camera_config=config).setup()
 
-    actor = ActorLegacyTest.from_config(config, camera_system)  # type: ignore
-    actor = await clu.testing.setup_test_actor(actor)  # type: ignore
+    actor = ActorLegacyTest.from_config(config, camera_system)
+    actor = await clu.testing.setup_test_actor(actor)
 
-    actor._default_cameras = actor.default_cameras  # type: ignore
+    actor._default_cameras = actor.default_cameras
 
     yield actor
 
@@ -47,8 +50,7 @@ async def actor(actor_setup):
     # Clear replies in preparation for next test.
     actor_setup.mock_replies.clear()
 
-    for cam in actor_setup.camera_system.cameras:
-        actor_setup.camera_system.cameras.remove(cam)
+    actor_setup.camera_system.cameras.clear()
 
     actor_setup.default_cameras = actor_setup._default_cameras
 
@@ -72,3 +74,25 @@ async def test_get_temperature(actor):
     command = await actor.invoke_mock_command("temperature")
     assert command.status.did_succeed
     assert actor.mock_replies[1]["temperature"] == f"test_camera,{temperature}"
+
+
+async def test_expose(actor, tmp_path):
+    command = await actor.invoke_mock_command(f"expose 1 --filename {tmp_path}/a.fits")
+
+    assert command.status.did_succeed
+    assert (tmp_path / "a.fits").exists()
+
+    filenames = [rr["filename"] for rr in actor.mock_replies if "filename" in rr]
+    assert filenames == [f"test_camera,{os.path.realpath(tmp_path / 'a.fits')}"]
+
+
+async def test_get_shutter(actor):
+    command = await actor.invoke_mock_command("shutter")
+    assert command.status.did_succeed
+    assert actor.mock_replies[1]["shutter"] == "test_camera,closed"
+
+
+async def test_get_binning(actor):
+    command = await actor.invoke_mock_command("binning 2 3")
+    assert command.status.did_succeed
+    assert actor.mock_replies[1]["binning"] == "test_camera,2,3"

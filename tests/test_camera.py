@@ -6,6 +6,7 @@
 # @Filename: test_camera.py
 # @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
 
+import asyncio
 import os
 import sys
 import warnings
@@ -16,16 +17,20 @@ import numpy
 import pytest
 
 from basecam import (
+    BaseCamera,
     CameraConnectionError,
     CameraError,
+    CameraEvent,
     CameraWarning,
     Exposure,
     ExposureError,
     ExposureWarning,
 )
 from basecam.exposure import ImageNamer
+from basecam.models import Extension, FITSModel
 
 from .conftest import EXPOSURE_DIR, CameraSystemTester, VirtualCamera
+from .markers import bug
 
 
 async def test_camera(camera):
@@ -207,15 +212,15 @@ async def test_camera_warning(camera_system):
         camera = TestCamera("FAKE_UID", camera_system)
         camera.raise_camera_warning()
 
-    assert "FAKE_UID" in ww[0].message.args[0]
-    assert "this is a test" in ww[0].message.args[0]
+    assert "FAKE_UID" in str(ww[0].message)
+    assert "this is a test" in str(ww[0].message)
 
 
 async def test_camera_warning_no_self():
     with pytest.warns(CameraWarning) as ww:
         warnings.warn("test", CameraWarning)
 
-    assert " - " not in ww[0].message.args[0]
+    assert " - " not in str(ww[0].message)
 
 
 async def test_camera_warning_camera_system():
@@ -227,7 +232,7 @@ async def test_camera_warning_camera_system():
         camera_system = TestCameraSystem(VirtualCamera)
         camera_system.warns_camera_warning()
 
-    assert "CAMERA_SYSTEM - " in ww[0].message.args[0]
+    assert "CAMERA_SYSTEM - " in str(ww[0].message)
 
 
 async def test_camera_exception_unknown():
@@ -238,7 +243,7 @@ async def test_camera_exception_unknown():
     with pytest.warns(CameraWarning) as ww:
         Test().warns_camera_warning()
 
-    assert "UNKNOWN - " in ww[0].message.args[0]
+    assert "UNKNOWN - " in str(ww[0].message)
 
 
 @pytest.mark.skipif(
@@ -260,3 +265,259 @@ async def test_camera_post_process_fails(camera, mocker):
     mocker.patch.object(camera, "_post_process_internal", side_effect=ExposureError)
     with pytest.raises(ExposureError):
         await camera.expose(0.1, postprocess=True)
+
+
+async def test_connect_parameters(camera, mocker):
+    connect = mocker.spy(camera, "_connect_internal")
+
+    await camera.connect(force=True)
+    connect.assert_called_with(device="/dev/camera")
+
+    # The arguments override the configuration, but do not change it.
+    await camera.connect(force=True, device="/dev/other", speed=1)
+    connect.assert_called_with(device="/dev/other", speed=1)
+    assert camera.camera_params["connection"] == {"device": "/dev/camera"}
+
+
+async def test_connect_events(camera, mocker):
+    await camera.connect(force=True)
+
+    mocker.patch.object(
+        camera, "_connect_internal", side_effect=CameraConnectionError("no power")
+    )
+    with pytest.raises(CameraConnectionError, match="no power"):
+        await camera.connect(force=True)
+    assert camera.connected is False
+
+    await asyncio.sleep(0.01)
+    assert [event for event, _ in camera.events] == [
+        CameraEvent.CAMERA_CONNECTED,
+        CameraEvent.CAMERA_CONNECT_FAILED,
+    ]
+    assert camera.events[0][1] == {
+        "uid": "DEV_12345",
+        "name": "test_camera",
+        "camera": camera,
+    }
+
+
+async def test_disconnect_events(camera, mocker):
+    assert await camera.disconnect() is True
+
+    mocker.patch.object(
+        camera, "_disconnect_internal", side_effect=CameraConnectionError
+    )
+    with pytest.raises(CameraConnectionError, match="failed to disconnect"):
+        await camera.disconnect()
+
+    await asyncio.sleep(0.01)
+    assert [event for event, _ in camera.events] == [
+        CameraEvent.CAMERA_DISCONNECTED,
+        CameraEvent.CAMERA_DISCONNECT_FAILED,
+    ]
+
+
+@bug("a camera is still marked as connected after disconnecting it")
+async def test_disconnect_connected(camera):
+    await camera.disconnect()
+    assert camera.connected is False
+
+    await camera.connect()
+    assert camera.connected is True
+
+
+async def test_mismatching_uid(camera_system):
+    with pytest.raises(CameraError, match="Mismatching UIDs"):
+        VirtualCamera("A", camera_system, camera_params={"uid": "B"})
+
+
+async def test_status_is_cached(camera):
+    assert camera.status["temperature"] == 25
+
+    camera.temperature = 10
+    assert camera.status["temperature"] == 25
+    assert camera.get_status(update=True)["temperature"] == 10
+    assert camera.status["temperature"] == 10
+
+
+async def test_status_fails(camera, mocker):
+    mocker.patch.object(camera, "_status_internal", side_effect=OSError)
+    assert camera.get_status(update=True) == {}
+
+
+async def test_minimal_camera(camera_system):
+    class MinimalCamera(BaseCamera):
+        async def _connect_internal(self, **conn_params):
+            pass
+
+        async def _expose_internal(self, exposure, **kwargs):
+            exposure.data = numpy.ones((2, 2), dtype=numpy.uint16)
+
+    camera = await MinimalCamera("A", camera_system).connect()
+    assert camera.name == "A"
+    assert camera.status == {}
+
+    exposure = await camera.expose(1)
+    assert exposure.filename == "A-0001.fits"
+    assert exposure.to_hdu()[0].header["CAMUID"] == "A"
+
+    assert await camera.disconnect() is True
+
+
+async def test_expose_events(camera, tmp_path):
+    filename = tmp_path / "test.fits"
+    await camera.expose(2, stack=2, write=True, filename=filename)
+    await asyncio.sleep(0.01)
+
+    flushing = CameraEvent.EXPOSURE_FLUSHING
+    integrating = CameraEvent.EXPOSURE_INTEGRATING
+    reading = CameraEvent.EXPOSURE_READING
+
+    # The virtual camera emits flushing, a second integrating, and reading.
+    assert [event for event, _ in camera.events] == [
+        *[integrating, flushing, integrating, reading] * 2,
+        CameraEvent.EXPOSURE_DONE,
+        CameraEvent.EXPOSURE_POST_PROCESSING,
+        CameraEvent.EXPOSURE_POST_PROCESS_DONE,
+        CameraEvent.EXPOSURE_WRITING,
+        CameraEvent.EXPOSURE_WRITTEN,
+    ]
+
+    basic = {"uid": "DEV_12345", "name": "test_camera", "camera": camera}
+    payloads = [payload for _, payload in camera.events]
+    for index, current_stack in [(0, 1), (4, 2)]:
+        assert payloads[index] == {
+            **basic,
+            "exptime": 2,
+            "remaining_time": 2,
+            "image_type": "object",
+            "n_stack": 2,
+            "current_stack": current_stack,
+        }
+    assert payloads[8] == {
+        **basic,
+        "exptime_total": 4,
+        "image_type": "object",
+        "n_stack": 0,
+        "current_stack": 0,
+    }
+    assert payloads[-1] == {**basic, "filename": os.path.realpath(filename)}
+
+
+async def test_expose_fails(camera, mocker):
+    mocker.patch.object(camera, "_expose_internal", side_effect=OSError("USB error"))
+    with pytest.raises(ExposureError, match="USB error"):
+        await camera.expose(1)
+
+    await asyncio.sleep(0.01)
+    event, payload = camera.events[-1]
+    assert event == CameraEvent.EXPOSURE_FAILED
+    assert payload["error"] == "USB error"
+
+
+@pytest.mark.filterwarnings("ignore:Retrying after exposure")
+async def test_expose_write_fails(camera, tmp_path):
+    filename = tmp_path / "test.fits"
+    filename.touch()
+
+    with pytest.raises(ExposureError, match="Failed writing image to disk"):
+        await camera.expose(1, write=True, filename=filename)
+    assert filename.read_bytes() == b""
+
+    # There is not an event for this failure. The last one is that it's writing.
+    await asyncio.sleep(0.01)
+    assert camera.events[-1][0] == CameraEvent.EXPOSURE_WRITING
+
+
+async def test_expose_no_exptime(camera):
+    exposure = await camera.expose(None)
+    assert exposure.exptime == 0
+
+
+async def test_expose_extra_arguments(camera, mocker):
+    expose = mocker.spy(camera, "_expose_internal")
+    post_process = mocker.spy(camera, "_post_process_internal")
+
+    exposure = await camera.expose(1, gain=5)
+
+    expose.assert_called_once_with(exposure, gain=5)
+    post_process.assert_called_once_with(exposure, gain=5)
+
+
+async def test_expose_post_process_result(camera, mocker):
+    other = Exposure(camera)
+    mocker.patch.object(camera, "_post_process_internal", return_value=other)
+    assert await camera.expose(1) is other
+
+
+async def test_expose_filename_from_camera(camera, mocker, tmp_path):
+    expose_internal = camera._expose_internal
+
+    async def _expose(exposure, **kwargs):
+        await expose_internal(exposure, **kwargs)
+        exposure.filename = "from_camera.fits"
+
+    mocker.patch.object(camera, "_expose_internal", _expose)
+
+    assert (await camera.expose(1)).filename == "from_camera.fits"
+    assert (await camera.expose(1, filename="mine.fits")).filename == "mine.fits"
+
+
+async def test_expose_fits_model(camera):
+    model = FITSModel([Extension(name="PRIMARY")])
+    exposure = await camera.expose(1, fits_model=model)
+
+    assert "CAMNAME" not in exposure.to_hdu()[0].header
+
+
+@pytest.mark.parametrize(
+    ("function", "expected"),
+    [(numpy.median, 20), (numpy.mean, 40), (numpy.sum, 120)],
+)
+async def test_expose_stack_function(camera, mocker, function, expected):
+    values = iter([10, 20, 90])
+
+    async def _expose(exposure, **kwargs):
+        exposure.data = numpy.full((3, 3), next(values), dtype=numpy.uint16)
+
+    mocker.patch.object(camera, "_expose_internal", _expose)
+    exposure = await camera.expose(1, stack=3, stack_function=function)
+
+    assert numpy.array_equal(exposure.data, numpy.full((3, 3), expected))
+    assert exposure.exptime == 1
+    assert exposure.exptime_n == 3
+    assert exposure.to_hdu()[0].header["STACKFUN"] == function.__name__
+
+
+async def test_expose_num(camera):
+    exposure = await camera.expose(1, num=15)
+    assert os.path.basename(exposure.filename) == "test_camera-0015.fits"
+
+
+@bug("the sequence number 0 is ignored")
+async def test_expose_num_zero(camera):
+    exposure = await camera.expose(1, num=0)
+    assert os.path.basename(exposure.filename) == "test_camera-0000.fits"
+
+
+@bug("the cameras without an image namer share the sequence number")
+async def test_default_image_namer_sequence(camera_system):
+    names = []
+    for uid in ["A", "B"]:
+        camera = await camera_system.add_camera(uid=uid)
+        exposure = await camera.expose(1)
+        names.append(os.path.basename(exposure.filename))
+
+    assert names == ["A-0001.fits", "B-0001.fits"]
+
+
+@bug("the directory of the images is evaluated with the last camera created")
+async def test_default_image_namer_dirname(camera_system, tmp_path, monkeypatch):
+    class Camera(VirtualCamera):
+        image_namer = ImageNamer()
+
+    cameras = [Camera(uid, camera_system) for uid in ["A", "B"]]
+    Camera.image_namer.dirname = f"{tmp_path}/{{camera.name}}"
+
+    exposure = await cameras[0].expose(1)
+    assert exposure.filename == str(tmp_path / "A" / "A-0001.fits")

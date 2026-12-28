@@ -9,20 +9,28 @@
 import asyncio
 import glob
 import os
+import socket
 import tempfile
+
+from typing import Any
 
 import astropy.time
 import numpy
 import pytest
 
 import clu.testing
+from clu.parsers.click import ClickParser
 from clu.testing import TestCommand
-from sdsstools import read_yaml_file
+from clu.tools import ActorHandler
+from sdsstools import get_logger, read_yaml_file
 
 from basecam import BaseCamera, CameraSystem, Exposure
 from basecam.actor import CameraActor
+from basecam.actor.commands import camera_parser
+from basecam.actor.commands.expose import EXPOSURE_STATE
 from basecam.events import CameraEvent
 from basecam.mixins import CoolerMixIn, ExposureTypeMixIn, ImageAreaMixIn, ShutterMixIn
+from basecam.models import DEFAULT_CARDS, basic_fits_model, basic_header_model
 from basecam.notifier import EventListener
 from basecam.utils import cancel_task
 
@@ -167,6 +175,67 @@ def clean_exposure_dir():
         os.remove(ff)
 
 
+@pytest.fixture(autouse=True)
+def block_network(monkeypatch):
+    """Makes any attempt to connect to a server fail, and sets the observatory."""
+
+    def blocked(*args, **kwargs):
+        raise RuntimeError("The tests cannot access the network.")
+
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    monkeypatch.setattr(socket.socket, "connect_ex", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
+
+    monkeypatch.setenv("OBSERVATORY", "APO")
+
+
+@pytest.fixture(autouse=True)
+def restore_global_state():
+    """Restores the objects that basecam and CLU share between instances.
+
+    Without this, the result of some tests would depend on which ones run before.
+
+    """
+
+    shared_dicts: list[Any] = [
+        DEFAULT_CARDS,
+        EXPOSURE_STATE,
+        ClickParser.context_obj,
+        basic_fits_model.context,
+        camera_parser.commands,
+    ]
+    dict_copies = [dict(shared) for shared in shared_dicts]
+    header_copy = list(basic_header_model)
+    namer_copy = BaseCamera.image_namer.__dict__.copy()
+
+    yield
+
+    for shared, original in zip(shared_dicts, dict_copies):
+        shared.clear()
+        shared.update(original)
+
+    basic_header_model[:] = header_copy
+    BaseCamera.image_namer.__dict__.update(namer_copy)
+
+    # All the instances of a camera system class use the same logger.
+    logger = get_logger(CameraSystemTester.__name__.upper())
+    for handler in list(logger.handlers):
+        if isinstance(handler, ActorHandler):
+            logger.removeHandler(handler)
+
+
+@pytest.fixture
+def fast_sleep(monkeypatch):
+    """Reduces the time that ``asyncio.sleep()`` waits."""
+
+    sleep = asyncio.sleep
+
+    async def _sleep(delay, *args, **kwargs):
+        return await sleep(min(delay, 0.01), *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "sleep", _sleep)
+
+
 @pytest.fixture(scope="module")
 def config():
     return read_yaml_file(TEST_CONFIG_FILE)
@@ -210,10 +279,10 @@ async def actor_setup(config):
 
     camera_system = CameraSystemTester(VirtualCamera, camera_config=config).setup()
 
-    actor = CameraActor.from_config(config, camera_system)  # type: ignore
-    actor = await clu.testing.setup_test_actor(actor)  # type: ignore
+    actor = CameraActor.from_config(config, camera_system)
+    actor = await clu.testing.setup_test_actor(actor)
 
-    actor._default_cameras = actor.default_cameras  # type: ignore
+    actor._default_cameras = actor.default_cameras
 
     yield actor
 
@@ -227,8 +296,7 @@ async def actor(actor_setup):
     # Clear replies in preparation for next test.
     actor_setup.mock_replies.clear()
 
-    for cam in actor_setup.camera_system.cameras:
-        actor_setup.camera_system.cameras.remove(cam)
+    actor_setup.camera_system.cameras.clear()
 
     actor_setup.default_cameras = actor_setup._default_cameras
 

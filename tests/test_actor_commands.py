@@ -14,8 +14,33 @@ import types
 import astropy.io.fits
 import pytest
 
+import clu.testing
+
 from basecam import CameraConnectionError, CameraError, ExposureError
+from basecam.actor.commands.expose import report_exposure_state
 from basecam.actor.tools import get_cameras
+from basecam.events import CameraEvent, CameraSystemEvent
+
+from .markers import bug
+
+
+SCHEMA_ERROR = "Failed validating the reply"
+
+
+def get_keyword(actor, keyword):
+    """Returns all the values of a keyword output by the actor."""
+
+    return [reply[keyword] for reply in actor.mock_replies if keyword in reply]
+
+
+@pytest.fixture
+async def second_camera(actor):
+    """Adds a second camera to the actor and makes both default."""
+
+    camera = await actor.camera_system.add_camera(uid="AAA", force=True)
+    actor.set_default_cameras(["test_camera", "AAA"])
+
+    return camera
 
 
 async def test_ping(actor):
@@ -35,8 +60,6 @@ async def test_help(actor):
 
 async def test_list(actor):
     command = await actor.invoke_mock_command("list")
-
-    await asyncio.sleep(1)
 
     assert command.status.did_succeed
     assert len(actor.mock_replies) == 2
@@ -354,6 +377,25 @@ async def test_set_shutter(actor, shutter_position):
     )
 
 
+@pytest.mark.parametrize(
+    ("option", "reported"),
+    [
+        ("open", "open"),
+        pytest.param(
+            "close",
+            "closed",
+            marks=bug("shutter --close reports that the shutter is open"),
+        ),
+    ],
+)
+async def test_set_shutter_reports_position(actor, option, reported):
+    await actor.invoke_mock_command(f"shutter --{option}")
+
+    assert get_keyword(actor, "shutter") == [
+        {"camera": "test_camera", "shutter": reported}
+    ]
+
+
 async def test_set_shutter_fails(actor, mocker):
     camera = actor.camera_system.cameras[0]
 
@@ -463,3 +505,330 @@ async def test_set_area_fails(actor, mocker):
     command = await actor.invoke_mock_command("area 10 100 20 40")
 
     assert command.status.did_fail
+
+
+async def test_list_available(actor, mocker):
+    mocker.patch.object(
+        actor.camera_system, "list_available_cameras", return_value=["A", "B"]
+    )
+    command = await actor.invoke_mock_command("list --available")
+
+    assert command.status.did_succeed
+    assert get_keyword(actor, "cameras") == [["A", "B"]]
+
+
+@bug("list fails the schema validation if there are no default cameras")
+async def test_list_no_default_cameras(actor):
+    actor.set_default_cameras(None)
+    await actor.invoke_mock_command("list")
+
+    assert get_keyword(actor, "cameras") == [["test_camera"]]
+
+
+@bug("set-default raises AttributeError if the camera is not connected")
+async def test_set_default_not_connected_message(actor):
+    command = await actor.invoke_mock_command("set-default bad_camera")
+
+    assert command.status.did_fail
+    assert "camera bad_camera is not connected." in actor.mock_replies
+
+
+@bug("cameras cannot be selected by UID in the commands")
+async def test_get_cameras_uid(command):
+    # The documentation of default_cameras says that it accepts names or UIDs.
+    cameras = get_cameras(command, cameras=["DEV_12345"])
+    assert cameras == command.actor.camera_system.cameras
+
+
+@bug("status succeeds if the camera fails to report its status")
+async def test_status_fails(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    mocker.patch.object(camera, "_status_internal", side_effect=CameraError("failed"))
+
+    command = await actor.invoke_mock_command("status")
+    assert command.status.did_fail
+
+
+@bug("the keywords output by reconnect are not in the schema")
+async def test_reconnect_keywords(actor):
+    await actor.invoke_mock_command("reconnect")
+
+    assert SCHEMA_ERROR not in actor.mock_replies
+    assert "camera 'test_camera' was reconnected." in actor.mock_replies
+
+
+async def test_reconnect_calls_camera(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    disconnect = mocker.spy(camera, "_disconnect_internal")
+    connect = mocker.spy(camera, "_connect_internal")
+
+    await actor.invoke_mock_command("reconnect")
+
+    disconnect.assert_called_once_with()
+    connect.assert_called_once_with(device="/dev/camera")
+    assert camera.connected
+
+
+async def test_expose_exposure_state(actor):
+    await actor.invoke_mock_command("expose 1.5 --flat")
+
+    states = get_keyword(actor, "exposure_state")
+    assert [state["state"] for state in states] == [
+        "integrating",
+        "integrating",
+        "reading",
+        "done",
+        "idle",
+    ]
+
+    assert states[0] == {
+        "camera": "test_camera",
+        "state": "integrating",
+        "image_type": "flat",
+        "remaining_time": 1.5,
+        "exposure_time": 1.5,
+        "current_stack": 1,
+        "n_stack": 1,
+    }
+    assert states[2]["remaining_time"] == 0
+    assert states[-1] == {
+        "camera": "test_camera",
+        "state": "idle",
+        "image_type": "NA",
+        "remaining_time": 0,
+        "exposure_time": 0,
+        "current_stack": 0,
+        "n_stack": 0,
+    }
+
+
+@bug("the post-processing state is not in the schema")
+async def test_expose_post_processing_state(actor):
+    await actor.invoke_mock_command("expose 1")
+    assert SCHEMA_ERROR not in actor.mock_replies
+
+
+@bug("the error of a failed post-process is not reported by the event")
+async def test_expose_post_process_fails_event(camera, mocker):
+    mocker.patch.object(
+        camera, "_post_process_internal", side_effect=ExposureError("bad image")
+    )
+    with pytest.raises(ExposureError):
+        await camera.expose(1)
+    await asyncio.sleep(0.01)
+
+    event, payload = camera.events[-1]
+    assert event == CameraEvent.EXPOSURE_POST_PROCESS_FAILED
+    assert payload.get("error") == "bad image"
+
+
+async def test_expose_no_exptime(actor):
+    command = await actor.invoke_mock_command("expose")
+
+    assert command.status.did_fail
+    assert "Exposure time not provided." in actor.mock_replies
+
+
+async def test_expose_bias_no_exptime(actor):
+    command = await actor.invoke_mock_command("expose --bias")
+
+    assert command.status.did_succeed
+    assert get_keyword(actor, "exposure_state")[0]["image_type"] == "bias"
+
+
+async def test_expose_camera_not_connected(actor):
+    command = await actor.invoke_mock_command("expose bad_camera 1")
+
+    assert command.status.did_fail
+    assert get_keyword(actor, "exposure_state") == []
+
+
+async def test_expose_fails_state(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    mocker.patch.object(camera, "_expose_internal", side_effect=ValueError("no data"))
+
+    command = await actor.invoke_mock_command("expose 1")
+
+    assert command.status.did_fail
+    assert get_keyword(actor, "exposure_state")[-1]["state"] == "failed"
+    assert {"camera": "test_camera", "error": "no data"} in get_keyword(actor, "error")
+    assert len(actor.listener.callbacks) == 0
+
+
+async def test_expose_one_camera_fails(actor, second_camera, mocker):
+    mocker.patch.object(second_camera, "_expose_internal", side_effect=ExposureError)
+    command = await actor.invoke_mock_command("expose 1")
+
+    # The image from the other camera is written.
+    assert command.status.did_fail
+    assert [ff["camera"] for ff in get_keyword(actor, "filename")] == ["test_camera"]
+
+
+@bug("the errors in the post-process callback are not output")
+async def test_expose_post_process_callback_error(actor, mocker):
+    callback = mocker.AsyncMock(side_effect=RuntimeError("callback error"))
+    actor.context_obj["post_process_callback"] = callback
+    command = await actor.invoke_mock_command("expose 1")
+
+    assert command.status.did_fail
+    assert SCHEMA_ERROR not in str(get_keyword(actor, "error"))
+
+
+@bug("expose finishes while other cameras expose if there is an unexpected error")
+async def test_expose_waits_for_all_cameras(actor, second_camera, mocker):
+    finish = asyncio.Event()
+    expose_internal = second_camera._expose_internal
+
+    async def slow_expose(exposure, **kwargs):
+        await finish.wait()
+        await expose_internal(exposure, **kwargs)
+
+    mocker.patch.object(second_camera, "_expose_internal", slow_expose)
+    mocker.patch.object(
+        actor.camera_system.cameras[0],
+        "_post_process_internal",
+        side_effect=ValueError,
+    )
+
+    command = actor.invoke_mock_command("expose 1")
+    asyncio.get_running_loop().call_later(0.1, finish.set)
+    await command
+
+    assert finish.is_set()
+    assert [ff["camera"] for ff in get_keyword(actor, "filename")] == ["AAA"]
+
+
+async def test_expose_count(actor):
+    command = await actor.invoke_mock_command("expose 1 --count 3")
+
+    assert command.status.did_succeed
+    assert "Taking exposure 3 of 3" in actor.mock_replies
+
+    names = [os.path.basename(ff["filename"]) for ff in get_keyword(actor, "filename")]
+    assert names == [f"test_camera-000{ii}.fits" for ii in [1, 2, 3]]
+
+
+async def test_expose_num(actor):
+    command = await actor.invoke_mock_command("expose 1 --num 12")
+
+    assert command.status.did_succeed
+    filename = get_keyword(actor, "filename")[0]["filename"]
+    assert os.path.basename(filename) == "test_camera-0012.fits"
+
+
+@pytest.mark.filterwarnings("ignore:Retrying after exposure")
+async def test_expose_count_same_name(actor):
+    # The second image has the same name. It's taken, but it cannot be written.
+    command = await actor.invoke_mock_command("expose 1 --count 2 --num 5")
+
+    assert command.status.did_fail
+    assert len(get_keyword(actor, "filename")) == 1
+    assert "already exists" in str(get_keyword(actor, "error"))
+
+
+async def test_report_exposure_state_ignored_events(actor):
+    command = clu.testing.TestCommand(commander_id=1, actor=actor)
+
+    for event, payload in [
+        (CameraEvent.EXPOSURE_DONE, {}),
+        (CameraEvent.CAMERA_CONNECTED, {"name": "test_camera"}),
+        (CameraSystemEvent.CAMERA_ADDED, {"name": "test_camera"}),
+    ]:
+        report_exposure_state(command, event, payload)
+
+    assert len(actor.mock_replies) == 0
+
+
+async def test_shutter_does_not_move_if_in_position(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    set_shutter = mocker.spy(camera, "_set_shutter_internal")
+
+    await actor.invoke_mock_command("shutter --close")
+    set_shutter.assert_not_called()
+
+
+@pytest.mark.parametrize("temperature", ["-110.5", "20"])
+async def test_set_temperature_values(actor, fast_sleep, temperature):
+    command = await actor.invoke_mock_command(f"temperature {temperature}")
+
+    assert command.status.did_succeed
+    assert actor.camera_system.cameras[0].temperature == float(temperature)
+
+
+@bug("temperature 0 reports the temperature instead of setting it")
+async def test_set_temperature_zero(actor, fast_sleep):
+    await actor.invoke_mock_command("temperature 0")
+    assert actor.camera_system.cameras[0].temperature == 0
+
+
+@bug("temperature succeeds if there is an error that is not a CameraError")
+async def test_set_temperature_unexpected_error(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    mocker.patch.object(camera, "_set_temperature_internal", side_effect=OSError)
+
+    command = await actor.invoke_mock_command("temperature 10")
+    assert command.status.did_fail
+
+
+@bug("temperature reports that it reached a set point that was replaced")
+async def test_set_temperature_replaced(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    mocker.patch.object(camera, "_set_temperature_internal")  # It never gets there.
+
+    first = actor.invoke_mock_command("temperature 100")
+    await asyncio.sleep(0.05)
+    second = actor.invoke_mock_command("temperature 50")
+    await asyncio.wait_for(first, 1)
+
+    camera.temperature = 50
+    await asyncio.wait_for(second, 1)
+
+    text = "all cameras have reached their set points."
+    assert get_keyword(actor, "text").count(text) == 1
+
+
+async def test_get_temperature_two_cameras(actor, second_camera):
+    second_camera.temperature = -5
+    await actor.invoke_mock_command("temperature")
+
+    assert get_keyword(actor, "temperature") == [
+        {"camera": "test_camera", "ccd_temp": 25},
+        {"camera": "AAA", "ccd_temp": -5},
+    ]
+
+
+@bug("reading the binning of several cameras sets the binning of the first in all")
+async def test_get_binning_two_cameras(actor, second_camera):
+    actor.camera_system.cameras[0]._binning = (4, 2)
+    await actor.invoke_mock_command("binning")
+
+    assert second_camera._binning == (1, 1)
+    assert get_keyword(actor, "binning") == [
+        {"camera": "test_camera", "horizontal": 4, "vertical": 2},
+        {"camera": "AAA", "horizontal": 1, "vertical": 1},
+    ]
+
+
+async def test_set_binning_two_cameras(actor, second_camera):
+    await actor.invoke_mock_command("binning 2 3")
+    assert [cam._binning for cam in actor.camera_system.cameras] == [(2, 3), (2, 3)]
+
+
+async def test_get_area_two_cameras(actor, second_camera):
+    second_camera._image_area = (1, 10, 1, 20)
+    await actor.invoke_mock_command("area")
+
+    assert second_camera._image_area == (1, 10, 1, 20)
+    assert [area["area"] for area in get_keyword(actor, "area")] == [
+        [1, 640, 1, 480],
+        [1, 10, 1, 20],
+    ]
+
+
+@bug("the error message of area refers to the binning")
+async def test_set_area_fails_message(actor, mocker):
+    camera = actor.camera_system.cameras[0]
+    mocker.patch.object(camera, "_set_image_area_internal", side_effect=CameraError)
+    await actor.invoke_mock_command("area 10 100 20 40")
+
+    assert "binning" not in actor.mock_replies

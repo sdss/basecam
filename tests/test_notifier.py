@@ -10,8 +10,10 @@ import asyncio
 
 import pytest
 
-from basecam.events import CameraSystemEvent
-from basecam.notifier import EventListener
+from basecam.events import CameraEvent, CameraSystemEvent
+from basecam.notifier import EventListener, EventNotifier
+
+from .markers import bug
 
 
 @pytest.fixture()
@@ -182,3 +184,126 @@ async def test_listener_wait_until_processed_timeout(listener):
     # The events that were purged do not count.
     await listener.start_listening()
     assert await listener.wait_until_processed(timeout=1) is True
+
+
+async def test_register_invalid_listener():
+    with pytest.raises(AssertionError, match="invalid listener"):
+        EventNotifier().register_listener(asyncio.Queue())
+
+
+async def test_notify_invalid_event():
+    with pytest.raises(AssertionError, match="not an enum"):
+        EventNotifier().notify("event")
+
+
+async def test_notify_payload(listener, mocker):
+    callback = mocker.MagicMock()
+    listener.register_callback(callback)
+    listener.register_callback(callback)  # It's only registered once.
+
+    notifier = EventNotifier()
+    notifier.register_listener(listener)
+    assert notifier.notify(CameraSystemEvent.CAMERA_ADDED, {"uid": "A"}) is True
+    await listener.wait_until_processed(1)
+
+    callback.assert_called_once_with(CameraSystemEvent.CAMERA_ADDED, {"uid": "A"})
+
+
+async def test_filter_several_events(mocker):
+    callback = mocker.MagicMock()
+    filter_events = [CameraEvent.EXPOSURE_DONE, CameraEvent.EXPOSURE_FAILED]
+    listener = EventListener(filter_events=filter_events)
+    listener.register_callback(callback)
+
+    notifier = EventNotifier()
+    notifier.register_listener(listener)
+    for event in CameraEvent:
+        notifier.notify(event)
+    await listener.wait_until_processed(1)
+    await listener.stop_listening()
+
+    # In the order in which they are emitted.
+    assert [call.args[0] for call in callback.call_args_list] == [
+        CameraEvent.EXPOSURE_DONE,
+        CameraEvent.EXPOSURE_FAILED,
+    ]
+
+
+@bug("an event ignored by a listener is not sent to the ones registered after it")
+async def test_filter_does_not_affect_other_listeners(listener):
+    filtered = EventListener(filter_events=CameraEvent.EXPOSURE_DONE, autostart=False)
+    received = []
+    listener.register_callback(lambda event, _: received.append(event))
+
+    notifier = EventNotifier()
+    notifier.register_listener(filtered)
+    notifier.register_listener(listener)
+    notifier.notify(CameraEvent.EXPOSURE_READING)
+    await listener.wait_until_processed(1)
+
+    assert received == [CameraEvent.EXPOSURE_READING]
+
+
+@bug("an error in a callback stops the listener")
+async def test_callback_error():
+    received = []
+
+    def callback(event, payload):
+        received.append(event)
+        if len(received) == 1:
+            raise ValueError
+
+    listener = EventListener()
+    listener.register_callback(callback)
+
+    for _ in range(2):
+        listener.put_nowait((CameraEvent.EXPOSURE_DONE, {}))
+    await listener.wait_until_processed(0.1)
+
+    task = listener.listerner_task
+    assert task is not None
+    if task.done():
+        task.exception()  # Prevents a warning because it was never retrieved.
+
+    assert len(received) == 2
+    await listener.stop_listening()
+
+
+async def test_listener_no_autostart(mocker):
+    callback = mocker.MagicMock()
+    listener = EventListener(autostart=False)
+    listener.register_callback(callback)
+    await listener.stop_listening()  # Does nothing.
+
+    # The events received before starting are discarded.
+    listener.put_nowait((CameraEvent.EXPOSURE_DONE, {}))
+    await listener.start_listening()
+    listener.put_nowait((CameraEvent.EXPOSURE_READ, {}))
+    await listener.wait_until_processed(1)
+    await listener.stop_listening()
+
+    callback.assert_called_once_with(CameraEvent.EXPOSURE_READ, {})
+
+
+async def test_listener_ignores_invalid_items(listener, mocker):
+    callback = mocker.MagicMock()
+    listener.register_callback(callback)
+
+    listener.put_nowait(None)
+    listener.put_nowait((CameraEvent.EXPOSURE_READ, {}))
+    await asyncio.sleep(0.01)
+
+    callback.assert_called_once_with(CameraEvent.EXPOSURE_READ, {})
+
+
+async def test_listener_wait_for_several(listener):
+    events = [CameraEvent.EXPOSURE_DONE, CameraEvent.EXPOSURE_FAILED]
+    waiter = asyncio.create_task(listener.wait_for(events, timeout=1))
+    await asyncio.sleep(0.01)
+
+    listener.put_nowait((CameraEvent.EXPOSURE_READING, {}))
+    await asyncio.sleep(0.01)
+    assert not waiter.done()
+
+    listener.put_nowait((CameraEvent.EXPOSURE_FAILED, {}))
+    assert await waiter == {CameraEvent.EXPOSURE_FAILED}

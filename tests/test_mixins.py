@@ -8,7 +8,12 @@
 
 import asyncio
 
+import pytest
+
+from basecam import CameraError
 from basecam.events import CameraEvent
+
+from .markers import bug
 
 
 async def test_bias(camera, mocker):
@@ -145,3 +150,45 @@ async def test_set_image_area(camera):
 
     await camera.set_image_area()
     assert await camera.get_image_area() == (1, camera.width, 1, camera.height)
+
+
+async def test_shutter_already_in_position(camera, mocker):
+    set_shutter = mocker.spy(camera, "_set_shutter_internal")
+
+    await camera.set_shutter(False)
+    set_shutter.assert_not_called()
+
+    await camera.set_shutter(False, force=True)
+    set_shutter.assert_called_once_with(False)
+
+
+async def test_image_type_cannot_be_overridden(camera):
+    exposure = await camera.dark(1, image_type="object", stack=2)
+    assert exposure.image_type == "dark"
+    assert exposure.stack == 2
+
+
+@bug("set_temperature is cancelled if the set point changes")
+async def test_set_temperature_set_point_changes(camera, fast_sleep):
+    # The documentation says that it blocks until the set point changes.
+    first = asyncio.create_task(camera.set_temperature(100))
+    await asyncio.sleep(0.01)
+    await camera.set_temperature(50)
+
+    await asyncio.wait([first])
+    assert not first.cancelled()
+
+
+async def test_set_temperature_fails(camera, mocker):
+    mocker.patch.object(camera, "_set_temperature_internal", side_effect=CameraError)
+    with pytest.raises(CameraError):
+        await camera.set_temperature(10)
+
+    await asyncio.sleep(0.01)
+    assert camera.events == []
+
+
+@pytest.mark.parametrize("binning", [(1.5,), (1, 2.5)])
+async def test_set_binning_invalid(camera, binning):
+    with pytest.raises(AssertionError, match="must be an integer"):
+        await camera.set_binning(*binning)

@@ -11,18 +11,29 @@ import os
 import shutil
 import threading
 
+import astropy
 import numpy
 import pytest
 from astropy.io import fits
-from astropy.io.fits import BinTableHDU
+from astropy.io.fits import BinTableHDU, ImageHDU
 from astropy.table import Table
 
 from sdsstools.time import get_sjd
 
+import basecam
 from basecam import exposure as exposure_module
 from basecam.exceptions import ExposureError
 from basecam.exposure import ImageNamer
-from basecam.models import Extension, FITSModel, basic_header_model
+from basecam.models import (
+    Extension,
+    FITSModel,
+    HeaderModel,
+    basic_fits_model,
+    basic_fz_fits_model,
+    basic_header_model,
+)
+
+from .markers import bug
 
 
 def test_exposure_no_model(exposure):
@@ -217,7 +228,8 @@ def test_obstime_str(exposure):
     test_date = "2019-01-01 00:00:00.000"
     exposure.obstime = test_date
 
-    assert exposure.obstime.utc.iso == test_date
+    # The setter converts the string to a Time, but ty uses the assigned type.
+    assert exposure.obstime.utc.iso == test_date  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize("index", [None, 1])
@@ -301,3 +313,181 @@ def test_image_name_dirname_changes(camera, tmp_path):
 
     image_namer._previous_dirname = "/home/test"
     assert image_namer(camera=camera) == tmp_path / "test_camera_0001.fits.fz"
+
+
+@bug("an extra HDU with index 0 is appended at the end")
+def test_exposure_extra_hdu_first(exposure):
+    exposure.add_hdu(ImageHDU(numpy.ones((3, 3))), index=0)
+    assert exposure.to_hdu()[0].data.shape == (3, 3)
+
+
+def test_exposure_extra_hdu_invalid(exposure):
+    with pytest.raises(AssertionError, match="invalid HDU type"):
+        exposure.add_hdu(numpy.zeros((3, 3)))
+
+
+async def test_exposure_write_headers(exposure, tmp_path):
+    exposure.fits_model = basic_fits_model
+    exposure.exptime_n = 3.0
+    exposure.stack = 3
+    exposure.stack_function = numpy.median
+    exposure.obstime = "2026-01-02 03:04:05"
+
+    hdulist = await exposure.write(tmp_path / "test.fits")
+    assert isinstance(hdulist, fits.HDUList)
+
+    with fits.open(tmp_path / "test.fits", checksum=True) as hdul:
+        assert len(hdul) == 1
+        assert numpy.array_equal(hdul[0].data, exposure.data)
+
+        header = hdul[0].header
+        expected = {
+            "VCAM": "0.1.0",
+            "BASECAMV": basecam.__version__,
+            "CAMNAME": "test_camera",
+            "CAMUID": "DEV_12345",
+            "IMAGETYP": "object",
+            "EXPTIME": 1.0,
+            "EXPTIMEN": 3.0,
+            "STACK": 3,
+            "STACKFUN": "median",
+            "TIMESYS": "TAI",
+            "DATE-OBS": "2026-01-02T03:04:42.000",
+        }
+        assert {key: header[key] for key in expected} == expected
+        assert "CHECKSUM" in header
+        assert "DATASUM" in header
+
+
+async def test_exposure_write_no_checksum(exposure, tmp_path):
+    await exposure.write(tmp_path / "test.fits", checksum=False)
+    assert "CHECKSUM" not in fits.getheader(tmp_path / "test.fits")
+
+
+async def test_exposure_write_basic_fz(exposure, tmp_path):
+    exposure.fits_model = basic_fz_fits_model
+    exposure.data = numpy.arange(10000, dtype=numpy.uint16).reshape(100, 100) + 40000
+    await exposure.write(tmp_path / "test.fits.fz")
+
+    with fits.open(tmp_path / "test.fits.fz") as hdul:
+        # BSCALE and BZERO must be the last ones for some software to read the image.
+        # Check it before accessing the data, which removes them in astropy 6. Some
+        # versions also add blank cards.
+        header = hdul[1].header
+        assert [keyword for keyword in header if keyword][-2:] == ["BSCALE", "BZERO"]
+        assert (header["BSCALE"], header["BZERO"]) == (1, 2**15)
+
+        assert len(hdul) == 2
+        assert hdul[0].data is None
+        assert numpy.array_equal(hdul[1].data, exposure.data)
+
+    with fits.open(tmp_path / "test.fits.fz", disable_image_compression=True) as hdul:
+        assert hdul[1].header["ZCMPTYPE"] == "RICE_1"
+
+
+@bug(
+    "compressed images do not have checksums with astropy 7 and later",
+    condition=int(astropy.__version__.split(".")[0]) >= 7,
+)
+async def test_exposure_write_compressed_checksum(exposure, tmp_path):
+    exposure.fits_model = basic_fz_fits_model
+    await exposure.write(tmp_path / "test.fits.fz", checksum=True)
+
+    with fits.open(tmp_path / "test.fits.fz", disable_image_compression=True) as hdul:
+        assert "CHECKSUM" in hdul[1].header
+        assert "DATASUM" in hdul[1].header
+
+
+async def test_exposure_write_context(exposure, tmp_path):
+    exposure.fits_model = FITSModel(
+        [Extension(header_model=HeaderModel([("OBSERVER", "{observer}")]))]
+    )
+    await exposure.write(tmp_path / "test.fits", context={"observer": "Someone"})
+    assert fits.getheader(tmp_path / "test.fits")["OBSERVER"] == "Someone"
+
+
+@bug("the image is not written if the value of a card is NaN")
+async def test_exposure_write_nan_card(exposure, tmp_path):
+    exposure.fits_model = FITSModel(
+        [Extension(header_model=HeaderModel([("CCDTEMP", "{temperature}")]))]
+    )
+    context = {"temperature": float("nan")}
+    await exposure.write(tmp_path / "test.fits", context=context, retry=False)
+    assert (tmp_path / "test.fits").exists()
+
+
+def test_image_namer_camera_and_date(camera, tmp_path):
+    image_namer = ImageNamer(
+        "{camera.uid}-{num:04d}.fits",
+        dirname=f"{tmp_path}/{{camera.name}}/{{date.scale}}",
+        camera=camera,
+    )
+    assert image_namer() == tmp_path / "test_camera/utc/DEV_12345-0001.fits"
+
+
+def test_image_namer_no_update(tmp_path):
+    image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
+    for _ in range(2):
+        assert image_namer(update_num=False) == tmp_path / "test-0001.fits"
+
+
+def test_image_namer_num(tmp_path):
+    image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
+
+    assert image_namer(num=20) == tmp_path / "test-0020.fits"
+    assert image_namer() == tmp_path / "test-0021.fits"
+
+
+def test_image_namer_no_reset_sequence(tmp_path):
+    image_namer = ImageNamer(
+        "test-{num:04d}.fits", dirname=tmp_path / "a", reset_sequence=False
+    )
+    assert image_namer() == tmp_path / "a/test-0001.fits"
+
+    image_namer.dirname = tmp_path / "b"
+    assert image_namer() == tmp_path / "b/test-0002.fits"
+
+
+def test_image_namer_change_basename(tmp_path):
+    image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
+    image_namer.basename = "other-{num:02d}.fits"
+    assert image_namer() == tmp_path / "other-01.fits"
+
+
+def test_image_namer_no_num():
+    with pytest.raises(AssertionError, match="invalid basename"):
+        ImageNamer("test.fits")
+
+
+@bug("the basename does not accept {num} without a format")
+def test_image_namer_num_no_format(camera, tmp_path):
+    # This is one of the examples in the documentation of the class.
+    image_namer = ImageNamer("{camera.name}-{num}.fits", dirname=tmp_path)
+    assert image_namer(camera) == tmp_path / "test_camera-1.fits"
+
+
+@bug("the basename does not accept other placeholders after the number")
+def test_image_namer_placeholder_after_num(camera, tmp_path):
+    image_namer = ImageNamer("img-{num:04d}-{camera.name}.fits", dirname=tmp_path)
+    assert image_namer(camera) == tmp_path / "img-0001-test_camera.fits"
+
+
+@bug("the camera passed to the image namer is not used for the directory")
+def test_image_namer_call_camera_dirname(camera, tmp_path):
+    image_namer = ImageNamer(dirname=f"{tmp_path}/{{camera.name}}")
+    expected = tmp_path / "test_camera" / "test_camera-0001.fits"
+    assert image_namer(camera=camera) == expected
+
+
+@bug("the images of a camera whose name ends the same are included in the sequence")
+def test_image_namer_similar_names(tmp_path):
+    (tmp_path / "bgfa1-0009.fits").touch()
+    image_namer = ImageNamer("gfa1-{num:04d}.fits", dirname=tmp_path)
+    assert image_namer() == tmp_path / "gfa1-0001.fits"
+
+
+@bug("a file without the number makes the image namer fail")
+def test_image_namer_file_without_num(tmp_path):
+    (tmp_path / "test-.fits").touch()
+    image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
+    assert image_namer() == tmp_path / "test-0001.fits"
