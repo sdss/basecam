@@ -18,6 +18,8 @@ from basecam.models import Card
 from basecam.models.card import CardGroup, DefaultCard, WCSCards
 from basecam.models.fits import Extension, FITSModel, HeaderModel
 
+from .markers import bug
+
 
 class MacroCardTest(models.MacroCard):
     def macro(self, exposure, context={}):
@@ -363,3 +365,201 @@ def test_header_bad_default_card(exposure):
     with pytest.raises(CardError) as err:
         HeaderModel([Card("KEY1", 1), "BADCARD"])
     assert "is not a default card" in str(err)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("12", 12),
+        ("-3.5", -3.5),
+        ("1e3", 1000.0),
+        ("a string", "a string"),
+        ("none", "None"),
+        ("None", "None"),
+        (5, 5),
+        # Identifiers that look like a number lose the format.
+        ("0012", 12),
+    ],
+)
+def test_autocast(exposure, value, expected):
+    result = Card("MYCARD", value=value).evaluate(exposure).value
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+def test_no_autocast(exposure):
+    assert Card("MYCARD", "0012", autocast=False).evaluate(exposure).value == "0012"
+
+
+def test_card_type(exposure):
+    assert Card("MYCARD", "5", type=float).evaluate(exposure).value == 5.0
+    assert Card("MYCARD", "5", type=str).evaluate(exposure).value == "5"
+
+
+@bug("the values nan and inf are cast to floats, which are not valid in FITS")
+@pytest.mark.parametrize("value", ["nan", "inf", "Infinity"])
+def test_autocast_not_finite(exposure, value):
+    # The documentation says that it falls back to a string.
+    header = HeaderModel([Card("MYCARD", value)]).to_header(exposure)
+    assert header["MYCARD"] == value
+
+
+@bug("the default value of a card is ignored if it is 0, False, or empty")
+@pytest.mark.parametrize("default", [0, False, ""])
+def test_card_falsy_default(exposure, default):
+    card = Card("MYCARD", value="{not_defined}", default=default)
+    assert card.evaluate(exposure).value == default
+
+
+def test_card_none_default(exposure):
+    assert Card("MYCARD", value="none", default=-1).evaluate(exposure).value == -1
+
+
+def test_card_no_exposure():
+    card = Card("MYCARD", "{date}", "A date")
+    # The documentation says that the exposure can be None.
+    result = card.evaluate(None, context={"date": "x"})  # ty: ignore[invalid-argument-type]
+    assert result == ("MYCARD", "x", "A date")
+
+
+def test_card_context(exposure):
+    card = Card("MYCARD", "{a}{b}", context={"a": "x", "b": "y"})
+    assert card.evaluate(exposure, context={"b": "z"}).value == "xz"
+
+    # The context used to evaluate the card is not kept.
+    assert card.context == {"a": "x", "b": "y"}
+    assert card.evaluate(exposure).value == "xy"
+
+
+def test_card_status(exposure):
+    card = Card("CCDTEMP", "{__camera__.status[temperature]}")
+    assert card.evaluate(exposure).value == 25
+
+
+def test_card_fargs_template(exposure):
+    def square(value):
+        return float(value) ** 2
+
+    exposure.exptime = 5
+    card = Card("MYCARD", square, fargs=("{__exposure__.exptime}",))
+    assert card.evaluate(exposure).value == 25
+
+
+def test_card_callable_fails_with_default(exposure):
+    def fails():
+        raise OSError
+
+    assert Card("MYCARD", fails, default="NA").evaluate(exposure).value == "NA"
+    with pytest.raises(OSError):
+        Card("MYCARD", fails).evaluate(exposure)
+
+
+@pytest.mark.parametrize("name", ["EXPTIME", "exptime"])
+def test_card_default_name(name):
+    assert Card(name) is models.DEFAULT_CARDS["EXPTIME"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("EXPTIME", 1.0),
+        ("EXPTIMEN", -999),
+        ("STACK", 1),
+        ("STACKFUN", "NA"),
+        ("OBSTIME", "2026-01-01 00:00:37.000"),
+        ("IMAGETYP", "object"),
+        ("CAMNAME", "test_camera"),
+        ("CAMUID", "DEV_12345"),
+        ("VCAM", "0.1.0"),
+    ],
+)
+def test_default_cards(exposure, name, expected):
+    # The values for an exposure that has not been taken with BaseCamera.expose().
+    exposure.obstime = "2026-01-01 00:00:00"
+    assert Card(name).evaluate(exposure).value == expected
+
+
+@bug("a header model does not accept default cards in lower case")
+def test_header_model_default_card_lower_case(exposure):
+    assert HeaderModel(["exptime"]).to_header(exposure)["EXPTIME"] == 1
+
+
+@bug("a header model with an empty card cannot be described")
+def test_header_model_describe_none():
+    description = HeaderModel([("A", 1), None]).describe()
+    assert len(description) == 1
+
+
+def test_header_model_order(exposure):
+    header_model = HeaderModel([("A", 1), CardGroup([("B", 2), ("C", 3)]), ("D", 4)])
+    header_model.append(("E", 5))
+    header_model.insert(0, ("F", 6))
+    assert list(header_model.to_header(exposure)) == ["F", "A", "B", "C", "D", "E"]
+
+
+@bug("the title of a group is added at the end of the header (sdss/basecam#15)")
+def test_header_model_group_title(exposure):
+    header_model = HeaderModel([("A", 1), CardGroup([("B", 2)], name="group")])
+    assert list(header_model.to_header(exposure)) == ["A", "COMMENT", "B"]
+
+
+def test_card_group_no_title(exposure):
+    group = CardGroup([("B", 2)], name="group", use_group_title=False)
+    assert list(group.to_header(exposure)) == ["B"]
+    assert list(group.to_header(exposure, use_group_title=True)) == ["COMMENT", "B"]
+
+
+def test_card_group_invalid_card():
+    with pytest.raises(CardError, match="invalid card"):
+        CardGroup([1])  # ty: ignore[invalid-argument-type]
+
+
+def test_fits_model_context(exposure):
+    header_model = HeaderModel([("A", "{a}"), ("B", "{b}")])
+    model = FITSModel([Extension(header_model=header_model)], context={"a": 1, "b": 2})
+
+    header = model.to_hdu(exposure, context={"b": 3})[0].header
+    assert (header["A"], header["B"]) == (1, 3)
+    assert model.context == {"a": 1, "b": 2}
+
+
+@bug("the FITS models without a context share the same one")
+def test_fits_model_context_not_shared():
+    FITSModel().context["value"] = 1
+    assert "value" not in FITSModel().context
+
+
+def test_fits_model_copy(exposure):
+    model = FITSModel([Extension(name="A")])
+    copy = model.copy()
+    copy.append(Extension(name="B"))
+
+    assert isinstance(copy, FITSModel)
+    assert len(model) == 1
+
+    # It's a shallow copy. A change in the extension also affects the original.
+    assert copy[0] is model[0]
+
+
+def test_extension_compression_params(exposure, tmp_path):
+    extension = Extension(
+        compressed="HCOMPRESS_1", compression_params={"hcomp_scale": 2}
+    )
+    exposure.data = numpy.zeros((64, 64), dtype=numpy.int16)
+    hdulist = FITSModel([extension]).to_hdu(exposure)
+    hdulist.writeto(tmp_path / "test.fits")
+
+    with astropy.io.fits.open(
+        tmp_path / "test.fits", disable_image_compression=True
+    ) as hdul:
+        assert hdul[1].header["ZCMPTYPE"] == "HCOMPRESS_1"
+        assert hdul[1].header["ZVAL1"] == 2
+
+
+def test_extension_invalid_data(exposure):
+    with pytest.raises(AssertionError, match="invalid data"):
+        Extension(data="bad")  # ty: ignore[invalid-argument-type]
+
+
+def test_extension_true_data(exposure):
+    assert Extension(data=True).get_data(exposure) is exposure.data

@@ -11,7 +11,10 @@ import logging
 
 import pytest
 
+from basecam import CameraConnectionError, CameraError, CameraSystemEvent
+
 from .conftest import TEST_CONFIG_FILE, CameraSystemTester, VirtualCamera
+from .markers import bug
 
 
 async def test_load_config():
@@ -168,3 +171,186 @@ async def test_log_file(tmp_path):
     # Remove the fh handler so that test_log_file_bad_path doesn't inherit it.
     camera_system.logger.handlers.remove(camera_system.logger.fh)
     camera_system.logger.fh = None
+
+
+@pytest.fixture
+def system_events(camera_system, mocker):
+    """Records the events emitted by the camera system."""
+
+    return mocker.spy(camera_system.notifier, "notify")
+
+
+async def test_config_path_and_dict_are_equivalent(config):
+    from_file = CameraSystemTester(VirtualCamera, camera_config=TEST_CONFIG_FILE)
+    from_dict = CameraSystemTester(VirtualCamera, camera_config=config["cameras"])
+
+    assert from_file._config == from_dict._config == config["cameras"]
+
+
+async def test_repeated_uids():
+    config = {"A": {"uid": "1"}, "B": {"uid": "1"}}
+    with pytest.raises(ValueError, match="repeated UIDs"):
+        CameraSystemTester(VirtualCamera, camera_config=config)
+
+
+async def test_setup(config):
+    camera_system = CameraSystemTester(VirtualCamera, camera_config=config)
+    assert camera_system.running is False
+    assert camera_system.setup() is camera_system
+    assert camera_system.running is True
+
+
+async def test_disconnect(camera_system):
+    camera = await camera_system.add_camera("test_camera")
+    await camera_system.start_camera_poller(0.1)
+    await camera_system.disconnect()
+
+    assert camera_system.running is False
+    assert camera_system._camera_poller.running is False
+
+    # It does not disconnect the cameras.
+    assert camera_system.cameras == [camera]
+    assert camera.connected is True
+
+
+async def test_add_camera_from_config(camera_system, system_events):
+    camera = await camera_system.add_camera(uid="DEV_12345")
+
+    assert camera.name == "test_camera"
+    assert camera.connected
+    assert camera.camera_params["connection"] == {"device": "/dev/camera"}
+
+    event, payload = system_events.call_args.args
+    assert event == CameraSystemEvent.CAMERA_ADDED
+    assert payload["uid"] == "DEV_12345"
+
+
+async def test_add_camera_overrides_config(camera_system):
+    camera = await camera_system.add_camera("test_camera", connection={"port": 1})
+    assert camera.camera_params["connection"] == {"port": 1}
+    assert camera_system.get_camera_config("test_camera")["connection"] == {
+        "device": "/dev/camera"
+    }
+
+
+async def test_add_camera_no_uid(camera_system):
+    with pytest.raises(CameraError, match="No camera UID provided"):
+        await camera_system.add_camera(name="unknown")
+
+
+@pytest.mark.parametrize("from_config", [True, False])
+async def test_add_camera_no_autoconnect(config, from_config):
+    cameras = {"test_camera": {**config["cameras"]["test_camera"]}}
+    cameras["test_camera"]["autoconnect"] = not from_config
+    camera_system = CameraSystemTester(VirtualCamera, camera_config=cameras)
+
+    camera = await camera_system.add_camera("test_camera", autoconnect=from_config)
+    assert camera.connected is False
+    assert camera_system.cameras == [camera]
+
+
+async def test_add_camera_connection_fails(camera_system, mocker):
+    mocker.patch.object(
+        VirtualCamera, "_connect_internal", side_effect=CameraConnectionError
+    )
+    with pytest.raises(CameraConnectionError):
+        await camera_system.add_camera("test_camera")
+
+    assert camera_system.cameras == []
+
+
+@bug("the name of a camera that is not in the configuration is ignored")
+async def test_add_camera_name_and_uid(camera_system):
+    # This is the example in the documentation.
+    camera = await camera_system.add_camera(name="my_camera", uid="S12345")
+    assert (camera.name, camera.uid) == ("my_camera", "S12345")
+
+
+@bug("the event for a new camera does not identify it if it is not configured")
+async def test_add_camera_event_not_in_config(camera_system, system_events):
+    await camera_system.add_camera(uid="S12345")
+    assert system_events.call_args.args[1].get("uid") == "S12345"
+
+
+async def test_remove_camera(camera_system, system_events):
+    await camera_system.add_camera("test_camera")
+    await camera_system.add_camera(uid="OTHER")
+    await camera_system.remove_camera(uid="DEV_12345")
+
+    assert [camera.uid for camera in camera_system.cameras] == ["OTHER"]
+    assert system_events.call_args.args == (
+        CameraSystemEvent.CAMERA_REMOVED,
+        {"uid": "DEV_12345", "name": "test_camera"},
+    )
+
+
+async def test_remove_camera_disconnect_fails(camera_system, mocker):
+    camera = await camera_system.add_camera("test_camera")
+    mocker.patch.object(
+        camera, "_disconnect_internal", side_effect=CameraConnectionError
+    )
+    with pytest.raises(CameraConnectionError):
+        await camera_system.remove_camera("test_camera")
+
+    assert camera_system.cameras == [camera]
+
+
+async def test_get_camera_mismatch(camera_system):
+    await camera_system.add_camera("test_camera")
+    with pytest.raises(AssertionError, match="does not match uid"):
+        camera_system.get_camera(name="test_camera", uid="OTHER")
+
+
+async def test_get_camera_several(camera_system):
+    await camera_system.add_camera("test_camera")
+    await camera_system.add_camera(uid="OTHER")
+    assert camera_system.get_camera() is False
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({}, ["A", "B", "C"]),
+        ({"include": ["A", "C"]}, ["A", "C"]),
+        ({"exclude": ["A"]}, ["B", "C"]),
+        ({"include": ["A", "B"], "exclude": ["B"]}, ["A"]),
+    ],
+)
+async def test_check_cameras_filters(mocker, params, expected):
+    camera_system = CameraSystemTester(VirtualCamera, **params)
+    mocker.patch.object(camera_system, "_connected_cameras", ["A", "B", "C"])
+
+    await camera_system._check_cameras()
+    assert [camera.uid for camera in camera_system.cameras] == expected
+
+    # Nothing changes if the cameras are the same.
+    cameras = list(camera_system.cameras)
+    await camera_system._check_cameras()
+    assert camera_system.cameras == cameras
+
+
+async def test_check_cameras_force(camera_system):
+    await camera_system.add_camera("test_camera")
+    await camera_system.add_camera(uid="FORCED", force=True)
+
+    await camera_system._check_cameras()
+    assert [camera.uid for camera in camera_system.cameras] == ["FORCED"]
+
+
+@bug("the cameras after one that fails to connect are never added")
+async def test_check_cameras_one_fails(camera_system, mocker):
+    connect = VirtualCamera._connect_internal
+
+    async def _connect(self, **kwargs):
+        if self.uid == "A":
+            raise CameraConnectionError("no power")
+        return await connect(self, **kwargs)
+
+    mocker.patch.object(VirtualCamera, "_connect_internal", _connect)
+    mocker.patch.object(camera_system, "_connected_cameras", ["A", "B"])
+    mocker.patch.object(camera_system.loop, "call_exception_handler")
+
+    await camera_system.start_camera_poller(0.01)
+    await asyncio.sleep(0.1)
+
+    assert "B" in [camera.uid for camera in camera_system.cameras]

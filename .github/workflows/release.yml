@@ -20,7 +20,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # The action only accepts semantic versions, so it fails with 0.9.0b1.
+      # The action only accepts semantic versions, so it fails with 1.0.0b1.
       - name: Create pre-release
         id: prerelease
         if: contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc')

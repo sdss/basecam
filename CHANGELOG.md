@@ -4,7 +4,7 @@
 
 ### 💥 Breaking changes
 
-* Drop support for Python 3.8 and 3.9. Python 3.10 to 3.15 are supported.
+* [#47](https://github.com/sdss/basecam/pull/47): Drop support for Python 3.8 and 3.9. Python 3.10 to 3.15 are supported.
 
 ### 🚀 New
 
@@ -18,11 +18,13 @@
 
 ### ⚙️ Engineering
 
-* Add `AGENTS.md` with instructions for AI agents and developers.
-* Type check with `ty`, and lint, format, and type check the package and the tests in CI.
-* Run the tests in CI with all the supported versions of Python. Previously all the jobs used Python 3.13.
-* Create a pre-release in GitHub when tagging alpha, beta, and release candidate versions.
-* Update the development dependencies, and remove `flake8`, `isort`, and `asynctest`.
+* [#47](https://github.com/sdss/basecam/pull/47):
+  * Add `AGENTS.md` with instructions for AI agents and developers.
+  * Type check with `ty`, and lint, format, and type check the package and the tests in CI.
+  * Run the tests in CI with all the supported versions of Python. Previously all the jobs used Python 3.13.
+  * Extend the test suite to describe the current behaviour, with the known bugs marked as expected failures.
+  * Create a pre-release in GitHub when tagging alpha, beta, and release candidate versions.
+  * Update the development dependencies, and remove `flake8`, `isort`, and `asynctest`.
 
 ## 0.8.2 - August 10, 2025
 

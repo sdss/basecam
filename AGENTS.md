@@ -19,7 +19,10 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 - `basecam/utils.py` — Logging mixin, `Poller`, and helpers to run subprocesses.
 - `basecam/actor/` — The actor. `actor.py` defines `BaseCameraActor`, to be subclassed along with a CLU actor class, and `CameraActor`, which uses `JSONActor`. `schema.json` is the schema of the keywords.
 - `basecam/actor/commands/` — One module per command. `__doc_parser.py` is only used to build the documentation.
-- `tests/` — `pytest` tests. `tests/conftest.py` defines a virtual camera and the actor fixtures.
+- `tests/` — `pytest` tests, normally with one file per module. They run the real code of `basecam` with a virtual camera.
+  - `conftest.py` — The virtual camera (`VirtualCamera`) and camera system (`CameraSystemTester`), and the fixtures.
+  - `markers.py` — `bug("reason")` marks a test that describes the correct behaviour but that fails due to a known bug.
+  - `run_test_actor.py` — Starts an actor with a virtual camera, to test it by hand. It is not a `pytest` file.
 - `docs/` — Sphinx documentation.
 - `pyproject.toml` — Package configuration, dependencies, and `ruff`, `ty`, and `pytest` settings. Dependencies are managed with `uv` (`uv.lock`).
 
@@ -45,8 +48,11 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 ### Tests
 
 - Add or update tests for any bug fix or feature change that affects runtime behaviour. Aim for full coverage of new and changed code; the overall coverage should not decrease.
-- Tests must not require a camera, a running actor, or access to the network. Use the virtual camera and the mocked actor in `tests/conftest.py`.
-- Keep tests independent and fast. Mock long waits.
+- Tests must not require a camera, a running actor, or access to the network, which is blocked. Use the fixtures in `tests/conftest.py`: `camera_system`; `camera`, which records the events that it emits in `camera.events`; `exposure`; and `actor`, whose replies are in `actor.mock_replies`. Send commands with `await actor.invoke_mock_command("expose 1")`. `test_actor_legacy.py` does the same with a `LegacyActor`.
+- To simulate a failure of the camera, patch its internal methods (for example `_expose_internal()`) and not the public ones.
+- Keep tests independent and fast. Mock long waits, or use the `fast_sleep` fixture. The objects shared by all the cameras and actors (default cards and models, command parser, image namer) are restored after each test by `restore_global_state`; add to it any new global state.
+- When fixing a bug that has a test marked with `bug()`, remove the mark. The mark is strict, so the test fails if the bug is fixed and the mark remains. List the known bugs with `uv run pytest --no-cov -rx`, and use `--runxfail` to see how they fail. A marked test must fail because of the bug and not because of an error in the test.
+- The other tests describe the current behaviour. If a change breaks one, decide whether the change in behaviour is intended, and call it out.
 - `asyncio_mode` is `auto`, so asynchronous tests do not need a decorator.
 - The tests follow the same linting, formatting, and type checking rules as the package.
 - Do not commit coverage output (`.coverage`, `coverage.xml`, `htmlcov/`) or cache directories.
@@ -80,7 +86,7 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 - Only tag when asked. If the request does not include a version or the semantic part to update (for example `Tag a new minor version`), confirm it with the user first.
 - Tag names are not prefixed by a `v`. Update the version in `pyproject.toml` and `uv.lock` (with `uv lock`), convert the `Next release` section in `CHANGELOG.md` to the released format, and commit as `Release <version>`.
 - Pushing a tag triggers the release workflow, which creates the GitHub release from `CHANGELOG.md` and publishes the package to PyPI.
-- After tagging and pushing, bump the version to the next alpha release using PEP 440 format (for example, from `0.9.0` to `0.9.1a1`), also in `uv.lock`, with a commit message `Bump version to <version>`. Do not add the `Next release` header until the first change.
+- After tagging and pushing, bump the version to the next alpha release using PEP 440 format (for example, from `1.0.0` to `1.0.1a1`), also in `uv.lock`, with a commit message `Bump version to <version>`. Do not add the `Next release` header until the first change.
 
 ## Validation commands
 
