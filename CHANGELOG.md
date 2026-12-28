@@ -31,6 +31,14 @@
   * A camera that cannot be added or removed does not prevent the camera poller from handling the others.
   * `expose` waits for all the cameras if there is an unexpected error in one of them, and outputs the error.
 
+* [#56](https://github.com/sdss/basecam/pull/56):
+  * Report the post-processing of an exposure, and its error if it fails, as part of `exposure_state`. The event `EXPOSURE_POST_PROCESS_FAILED` includes the error.
+  * `status` fails if a camera does not report its status, after outputting the status of the others. The error is available as `BaseCamera.status_error`.
+  * Cameras can be selected by UID in the commands and in `default_cameras`.
+  * The commands for the mixins of a camera are added if the mixins are inherited from a parent class, and are not added to other actors in the same process.
+  * The replies of `reconnect`, and of `list` without default cameras, do not fail the schema validation. Added the `camera` keyword to the schema.
+  * Fix the error messages of `set-default` when the camera is not connected, and of `area`.
+
 ### ⚙️ Engineering
 
 * [#47](https://github.com/sdss/basecam/pull/47):

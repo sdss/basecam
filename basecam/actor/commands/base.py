@@ -32,7 +32,8 @@ async def list_(command, available):
 
     if available is False:
         cameras = [camera.name for camera in command.actor.camera_system.cameras]
-        command.finish(cameras=cameras, default_cameras=command.actor.default_cameras)
+        default_cameras = command.actor.default_cameras or []
+        command.finish(cameras=cameras, default_cameras=default_cameras)
     else:
         cameras = command.actor.camera_system.list_available_cameras()
         command.finish(cameras=cameras)

@@ -26,6 +26,10 @@
       "items": { "type": "string" },
       "description": "Connected cameras"
     },
+    "camera": {
+      "type": "string",
+      "description": "Name of the camera to which the message refers"
+    },
     "camera_connected": {
       "type": "string",
       "description": "Name or UID of a newly connected camera"

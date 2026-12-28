@@ -17,11 +17,11 @@ from clu.tools import ActorHandler
 from basecam import BaseCamera
 from basecam.actor import CameraActor
 from basecam.actor.actor import BaseCameraActor
+from basecam.actor.commands import camera_parser
 from basecam.actor.tools import get_schema
 from basecam.models import Extension, FITSModel, HeaderModel
 
 from .conftest import CameraSystemTester, VirtualCamera
-from .markers import bug
 
 
 def create_actor(camera_system, **kwargs):
@@ -205,15 +205,31 @@ async def test_commands_with_mixins(camera_system):
     actor = create_actor(camera_system)
     assert OPTIONAL_COMMANDS <= set(actor.parser.commands)
 
+    # Some libraries pass the internal parser explicitly.
+    actor = create_actor(camera_system, command_parser=camera_parser)
+    assert OPTIONAL_COMMANDS <= set(actor.parser.commands)
+    assert set(camera_parser.commands).isdisjoint(OPTIONAL_COMMANDS)
 
-@bug("the commands for the mixins of a camera are added to other actors")
+
+async def test_commands_added_to_camera_parser(actor):
+    # It should not matter if the actor has already been created.
+    @camera_parser.command(aliases=["restart"])
+    async def reboot(command):
+        command.finish(text="rebooting")
+
+    for name in ["reboot", "restart"]:
+        command = await actor.invoke_mock_command(name)
+        assert command.status.did_succeed
+        assert "rebooting" in actor.mock_replies
+        actor.mock_replies.clear()
+
+
 async def test_commands_not_shared(camera_system):
     create_actor(camera_system)
     actor = create_actor(CameraSystemTester(SimpleCamera))
     assert set(actor.parser.commands).isdisjoint(OPTIONAL_COMMANDS)
 
 
-@bug("the commands for the mixins are not added if the parent class has the mixin")
 async def test_commands_inherited_mixins():
     class ChildCamera(VirtualCamera):
         pass
