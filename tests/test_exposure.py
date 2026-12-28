@@ -520,34 +520,56 @@ def test_image_namer_no_num():
         ImageNamer("test.fits")
 
 
-@bug("the basename does not accept {num} without a format")
 def test_image_namer_num_no_format(camera, tmp_path):
     # This is one of the examples in the documentation of the class.
     image_namer = ImageNamer("{camera.name}-{num}.fits", dirname=tmp_path)
     assert image_namer(camera) == tmp_path / "test_camera-1.fits"
 
+    (tmp_path / "test_camera-12.fits").touch()
+    assert image_namer(camera) == tmp_path / "test_camera-13.fits"
 
-@bug("the basename does not accept other placeholders after the number")
+
 def test_image_namer_placeholder_after_num(camera, tmp_path):
     image_namer = ImageNamer("img-{num:04d}-{camera.name}.fits", dirname=tmp_path)
     assert image_namer(camera) == tmp_path / "img-0001-test_camera.fits"
 
+    (tmp_path / "img-0004-test_camera.fits").touch()
+    (tmp_path / "img-0007-other.fits").touch()
+    assert image_namer(camera) == tmp_path / "img-0005-test_camera.fits"
 
-@bug("the camera passed to the image namer is not used for the directory")
+
 def test_image_namer_call_camera_dirname(camera, tmp_path):
     image_namer = ImageNamer(dirname=f"{tmp_path}/{{camera.name}}")
     expected = tmp_path / "test_camera" / "test_camera-0001.fits"
     assert image_namer(camera=camera) == expected
 
 
-@bug("the images of a camera whose name ends the same are included in the sequence")
 def test_image_namer_similar_names(tmp_path):
     (tmp_path / "bgfa1-0009.fits").touch()
     image_namer = ImageNamer("gfa1-{num:04d}.fits", dirname=tmp_path)
     assert image_namer() == tmp_path / "gfa1-0001.fits"
 
 
-@bug("a file without the number makes the image namer fail")
+def test_image_namer_compressed_files(tmp_path):
+    # Images that were compressed after writing them are part of the sequence.
+    (tmp_path / "test-0003.fits.gz").touch()
+    image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
+    assert image_namer() == tmp_path / "test-0004.fits"
+
+
+def test_image_namer_special_characters(tmp_path):
+    (tmp_path / "test+a-0003.fits").touch()
+    (tmp_path / "test+a-0009xfits").touch()
+    image_namer = ImageNamer("test+a-{num:04d}.fits", dirname=tmp_path)
+    assert image_namer() == tmp_path / "test+a-0004.fits"
+
+
+def test_image_namer_repeated_num(tmp_path):
+    (tmp_path / "test-2-0002.fits").touch()
+    image_namer = ImageNamer("test-{num}-{num:04d}.fits", dirname=tmp_path)
+    assert image_namer() == tmp_path / "test-3-0003.fits"
+
+
 def test_image_namer_file_without_num(tmp_path):
     (tmp_path / "test-.fits").touch()
     image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
