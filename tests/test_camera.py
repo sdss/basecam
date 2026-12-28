@@ -444,6 +444,21 @@ async def test_expose_no_exptime(camera):
     assert exposure.exptime == 0
 
 
+async def test_expose_simultaneous_same_name(camera_system, tmp_path):
+    # The names of the images do not include the camera.
+    (tmp_path / "img-0001.fits").touch()
+    namer = ImageNamer("img-{num:04d}.fits")
+    cameras = [
+        VirtualCamera(uid, camera_system, image_namer=namer) for uid in ["A", "B", "C"]
+    ]
+    namer.dirname = tmp_path  # VirtualCamera changes it.
+
+    await asyncio.gather(*[camera.expose(0.1, write=True) for camera in cameras])
+    assert sorted(path.name for path in tmp_path.glob("*")) == [
+        f"img-{num:04d}.fits" for num in range(1, 5)
+    ]
+
+
 async def test_expose_extra_arguments(camera, mocker):
     expose = mocker.spy(camera, "_expose_internal")
     post_process = mocker.spy(camera, "_post_process_internal")

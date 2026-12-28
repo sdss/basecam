@@ -560,6 +560,23 @@ def test_image_namer_similar_names(tmp_path):
     assert image_namer() == tmp_path / "gfa1-0001.fits"
 
 
+def test_image_namer_not_written(tmp_path):
+    (tmp_path / "test-0003.fits").touch()
+    image_namer = ImageNamer("test-{num:04d}.fits", dirname=tmp_path)
+
+    # The numbers are not repeated even if the images have not been written yet.
+    names = [image_namer().name for _ in range(3)]
+    assert names == ["test-0004.fits", "test-0005.fits", "test-0006.fits"]
+
+    # The files have a larger number, for example if they come from another process.
+    (tmp_path / "test-0010.fits").touch()
+    assert image_namer() == tmp_path / "test-0011.fits"
+
+    # The sequence starts again in a new directory.
+    image_namer.dirname = tmp_path / "other"
+    assert image_namer() == tmp_path / "other" / "test-0001.fits"
+
+
 def test_image_namer_compressed_files(tmp_path):
     # Images that were compressed after writing them are part of the sequence.
     (tmp_path / "test-0003.fits.gz").touch()

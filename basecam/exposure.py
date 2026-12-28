@@ -510,10 +510,9 @@ class ImageNamer(object):
         matches = [regex.match(file.name) for file in dirname.glob("*")]
         values = [int(match.group(1)) for match in matches if match is not None]
 
-        if len(values) == 0:
-            return self._last_num + 1
-
-        return max(values) + 1
+        # Include the last number assigned. That image may not have been written yet
+        # if several cameras with the same image names expose at the same time.
+        return max([self._last_num, *values]) + 1
 
     def __call__(
         self,

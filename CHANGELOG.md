@@ -57,6 +57,7 @@
   * Write `CAMNAME`, `CAMUID`, `VCAM`, and `BASECAMV` always as strings. For other cards, integers with leading zeros, such as `0012`, are not cast.
   * Add the event `EXPOSURE_WRITE_FAILED`.
   * The documentation refers to the `connection` section of the camera configuration and `BaseCamera.camera_params`, instead of `connection_params` and `camera_config`.
+* [#60](https://github.com/sdss/basecam/issues/60): Cameras that expose at the same time and whose images have the same names do not get the same sequence number. The numbers of images that could not be written are not used again.
 
 ### ⚙️ Engineering
 
