@@ -255,6 +255,44 @@ async def test_expose_stack(actor):
     assert hdu[0].header["STACK"] == 2
 
 
+async def test_expose_reports_all_filenames(actor):
+    await actor.camera_system.add_camera(name="AAA", uid="AAA", force=True)
+    actor.set_default_cameras(["test_camera", "AAA"])
+
+    for _ in range(3):
+        actor.mock_replies.clear()
+        command = await actor.invoke_mock_command("expose 1")
+        replies = list(actor.mock_replies)
+
+        assert command.status.did_succeed
+
+        filenames = [reply["filename"] for reply in replies if "filename" in reply]
+        assert {ff["camera"] for ff in filenames} == {"test_camera", "AAA"}
+        assert all(os.path.exists(ff["filename"]) for ff in filenames)
+
+        # The cameras are reported as idle after everything else.
+        states = [rr["exposure_state"] for rr in replies if "exposure_state" in rr]
+        assert [state["state"] for state in states[-2:]] == ["idle", "idle"]
+
+    assert len(actor.listener.callbacks) == 0
+
+
+async def test_expose_does_not_sleep(actor, mocker):
+    sleep = mocker.spy(asyncio, "sleep")
+    command = await actor.invoke_mock_command("expose 1")
+
+    assert command.status.did_succeed
+    assert all(call.args[0] < 0.1 for call in sleep.call_args_list)
+
+
+async def test_expose_events_time_out(actor, mocker):
+    mocker.patch.object(actor.listener, "wait_until_processed", return_value=False)
+    command = await actor.invoke_mock_command("expose 1")
+
+    assert command.status.did_succeed
+    assert "Timed out waiting for the camera events." in actor.mock_replies
+
+
 async def test_expose_fails(actor, mocker):
     camera = actor.camera_system.cameras[0]
 

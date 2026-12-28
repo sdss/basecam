@@ -110,14 +110,17 @@ class EventListener(asyncio.Queue):
             except TypeError:
                 continue
 
-            for callback in self.callbacks:
-                cb = callback(event, payload)
-                if asyncio.iscoroutine(cb):
-                    asyncio.create_task(cb)
+            try:
+                for callback in self.callbacks:
+                    cb = callback(event, payload)
+                    if asyncio.iscoroutine(cb):
+                        asyncio.create_task(cb)
 
-            if self._event_waiter:
-                self.__events.add(event)
-                self._event_waiter.set()
+                if self._event_waiter:
+                    self.__events.add(event)
+                    self._event_waiter.set()
+            finally:
+                self.task_done()
 
     async def start_listening(self):
         """Starts the listener task. The queue will be initially purged."""
@@ -129,6 +132,7 @@ class EventListener(asyncio.Queue):
         while True:
             try:
                 self.get_nowait()
+                self.task_done()
             except asyncio.QueueEmpty:
                 break
 
@@ -168,6 +172,30 @@ class EventListener(asyncio.Queue):
             self.callbacks.remove(callback)
         else:
             raise ValueError("callback not registered.")
+
+    async def wait_until_processed(self, timeout=None):
+        """Blocks until all the events in the queue have been processed.
+
+        At that point the callbacks have been called for all the events. If the
+        callback is a coroutine, it has been scheduled but it may not have finished.
+
+        Parameters
+        ----------
+        timeout : float or None
+            Timeout in seconds. If `None`, blocks until the queue is empty.
+
+        Returns
+        -------
+        result : bool
+            `True` if all the events were processed, `False` if it timed out.
+
+        """
+
+        try:
+            await asyncio.wait_for(self.join(), timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
 
     async def wait_for(self, events, timeout=None):
         """Blocks until a certain event happens.
