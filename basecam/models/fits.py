@@ -66,9 +66,9 @@ class FITSModel(list):
     def __init__(
         self,
         extensions: Optional[List[Extension]] = None,
-        context: Dict[str, Any] = {},
+        context: Optional[Dict[str, Any]] = None,
     ):
-        self.context: Dict[str, Any] = context
+        self.context: Dict[str, Any] = {} if context is None else context
 
         extensions = extensions or []
         list.__init__(self, extensions)
@@ -223,7 +223,8 @@ class Extension(object):
         hdu = HDUClass(data=data, header=None)
 
         if self.header_model:
-            hdu.header.extend(self.header_model.to_header(exposure, context=context))
+            header = self.header_model.to_header(exposure, context=context)
+            hdu.header.extend(header, bottom=True)
 
         return hdu
 
@@ -281,7 +282,7 @@ class HeaderModel(list):
         if isinstance(input_card, (Card, CardGroup, MacroCard)):
             return input_card
         elif isinstance(input_card, str):
-            if input_card not in DEFAULT_CARDS:
+            if input_card.upper() not in DEFAULT_CARDS:
                 raise CardError(f"{input_card} is not a default card.")
             return Card(input_card.upper())
         elif isinstance(input_card, (tuple, list)):
@@ -322,13 +323,17 @@ class HeaderModel(list):
 
         header = astropy.io.fits.Header()
 
+        # By default astropy keeps the comments at the end of the header. bottom=True
+        # preserves the order of the model, including the titles of the groups.
         for card in self:
             processed_card = self._process_input(card)
             if processed_card is not None:
                 if isinstance(processed_card, Card):
-                    header.append(processed_card.evaluate(exposure, context=context))
+                    evaluated_card = processed_card.evaluate(exposure, context=context)
+                    header.append(evaluated_card, bottom=True)
                 elif isinstance(processed_card, (CardGroup, MacroCard)):
-                    header += processed_card.to_header(exposure, context=context)
+                    card_header = processed_card.to_header(exposure, context=context)
+                    header.extend(card_header, bottom=True)
 
         return header
 
@@ -344,6 +349,8 @@ class HeaderModel(list):
                     rows.append((card_.name.upper(), card_.value, card_.comment))
             elif isinstance(card, MacroCard):
                 rows.append(("### MACRO", card.__class__.__name__, ""))
+            elif card is None:
+                continue
             else:
                 raise CardError(f"Invalid card {card}. This should not have happened.")
 

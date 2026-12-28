@@ -97,7 +97,8 @@ class Card(object):
         A short comment describing the card value.
     default
         Default value to use if the card value contains placeholders that are not
-        provided while the card is evaluated.
+        provided while the card is evaluated, or if the evaluation fails. If `None`,
+        there is no default value and an error is raised.
     type
         The type of the card value. The value will be casted after processing.
     autocast
@@ -191,7 +192,7 @@ class Card(object):
         placeholders = re.findall(r"{([0-9a-zA-Z_]+)\.?.*?}", value)
 
         if not all([p in self.context for p in placeholders]):
-            if self._default:
+            if self._default is not None:
                 return self._default
             else:
                 raise ValueError(
@@ -251,7 +252,7 @@ class Card(object):
             try:
                 rendered_value = self._evaluate_value(self.value)
             except BaseException:
-                if self._default:
+                if self._default is not None:
                     rendered_value = self._default
                 else:
                     raise
@@ -265,7 +266,7 @@ class Card(object):
             elif re.match("^false$", rendered_value, re.IGNORECASE):
                 rendered_value = False
             elif re.match("^none$", rendered_value, re.IGNORECASE):
-                rendered_value = self._default if self._default else "None"
+                rendered_value = "None" if self._default is None else self._default
             else:
                 try:
                     rendered_value = int(rendered_value)

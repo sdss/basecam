@@ -202,7 +202,8 @@ async def subprocess_run_async(*args, shell=False):
         cmd_str = " ".join(args)
 
     stdout, stderr = await cmd.communicate()
-    if cmd.returncode and cmd.returncode > 0:
+    # The return code is negative if the process was terminated by a signal.
+    if cmd.returncode:
         raise CalledProcessError(
             cmd.returncode,
             cmd=cmd_str,

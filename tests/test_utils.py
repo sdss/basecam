@@ -14,8 +14,6 @@ import pytest
 
 from basecam.utils import Poller, cancel_task, gzip_async, subprocess_run_async
 
-from .markers import bug
-
 
 async def test_cancel_task():
     task = asyncio.create_task(asyncio.sleep(3))
@@ -49,7 +47,6 @@ async def test_subprocess_run_fails():
     assert err.value.stderr == b"bad\n"
 
 
-@bug("a process terminated by a signal is considered successful")
 async def test_subprocess_run_killed():
     with pytest.raises(CalledProcessError):
         await subprocess_run_async("kill -9 $$", shell=True)

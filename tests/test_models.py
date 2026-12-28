@@ -20,8 +20,6 @@ from basecam.models import Card
 from basecam.models.card import CardGroup, DefaultCard, WCSCards
 from basecam.models.fits import Extension, FITSModel, HeaderModel
 
-from .markers import bug
-
 
 class MacroCardTest(models.MacroCard):
     def macro(self, exposure, context={}):
@@ -421,10 +419,15 @@ def test_not_finite_values(exposure, value):
     assert header.comments["MACRO"] == "A comment"
 
 
-@bug("the default value of a card is ignored if it is 0, False, or empty")
 @pytest.mark.parametrize("default", [0, False, ""])
 def test_card_falsy_default(exposure, default):
     card = Card("MYCARD", value="{not_defined}", default=default)
+    assert card.evaluate(exposure).value == default
+
+    # The evaluation of the value fails, or its result is None.
+    card = Card("MYCARD", value="{__exposure__.bad_attribute}", default=default)
+    assert card.evaluate(exposure).value == default
+    card = Card("MYCARD", value="None", default=default)
     assert card.evaluate(exposure).value == default
 
 
@@ -496,12 +499,10 @@ def test_default_cards(exposure, name, expected):
     assert Card(name).evaluate(exposure).value == expected
 
 
-@bug("a header model does not accept default cards in lower case")
 def test_header_model_default_card_lower_case(exposure):
     assert HeaderModel(["exptime"]).to_header(exposure)["EXPTIME"] == 1
 
 
-@bug("a header model with an empty card cannot be described")
 def test_header_model_describe_none():
     description = HeaderModel([("A", 1), None]).describe()
     assert len(description) == 1
@@ -514,10 +515,39 @@ def test_header_model_order(exposure):
     assert list(header_model.to_header(exposure)) == ["F", "A", "B", "C", "D", "E"]
 
 
-@bug("the title of a group is added at the end of the header (sdss/basecam#15)")
 def test_header_model_group_title(exposure):
     header_model = HeaderModel([("A", 1), CardGroup([("B", 2)], name="group")])
     assert list(header_model.to_header(exposure)) == ["A", "COMMENT", "B"]
+
+
+@pytest.mark.parametrize("compressed", [False, "RICE_1"])
+async def test_group_title_file(exposure, tmp_path, compressed):
+    # Astropy could move the comments when creating or writing the HDU.
+    header_model = HeaderModel(
+        [
+            ("A", 1),
+            CardGroup([("B", 2), ("C", 3)], name="group"),
+            ("D", 4),
+            WCSCards(use_group_title=True),
+            ("E", 5),
+        ]
+    )
+    exposure.fits_model = FITSModel(
+        [Extension(header_model=header_model, compressed=compressed)]
+    )
+    await exposure.write(tmp_path / "test.fits")
+
+    with astropy.io.fits.open(tmp_path / "test.fits") as hdul:
+        header = hdul[-1].header
+        keywords = list(header)
+        start = keywords.index("A")
+        assert keywords[start : start + 7] == ["A", "COMMENT", "B", "C", "D"] + [
+            "COMMENT",
+            "WCSAXES",
+        ]
+        assert keywords.index("E") > keywords.index("WCSAXES")
+        assert "group" in header["COMMENT"][0]
+        assert "WCS information" in header["COMMENT"][1]
 
 
 def test_card_group_no_title(exposure):
@@ -540,10 +570,15 @@ def test_fits_model_context(exposure):
     assert model.context == {"a": 1, "b": 2}
 
 
-@bug("the FITS models without a context share the same one")
 def test_fits_model_context_not_shared():
     FITSModel().context["value"] = 1
     assert "value" not in FITSModel().context
+
+    # The actor updates the context after creating the model.
+    context = {}
+    model = FITSModel(context=context)
+    context["value"] = 1
+    assert model.copy().context["value"] == 1
 
 
 def test_fits_model_copy(exposure):

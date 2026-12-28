@@ -43,6 +43,13 @@
   * `ImageNamer` ignores the images of cameras whose name ends the same, for example `bgfa1` and `gfa1`, and does not fail if there are files without a number.
   * Accept 0 as the sequence number of an exposure.
   * `CameraSystem.add_camera()` uses the name of a camera that is not in the configuration, and the event `CAMERA_ADDED` always includes the name and UID.
+* [#58](https://github.com/sdss/basecam/pull/58):
+  * Add the title of a card group or macro, and other comments, in their place in the header, and not at the end ([#15](https://github.com/sdss/basecam/issues/15)).
+  * Use the default value of a `Card` if it is `0`, `False`, or an empty string.
+  * `HeaderModel` accepts the names of default cards in lower case, and `HeaderModel.describe()` ignores empty cards.
+  * The instances of `FITSModel` created without a context do not share the same one.
+  * `Exposure.add_hdu()` with `index=0` adds the HDU at the beginning.
+  * `subprocess_run_async()` and `gzip_async()` fail if the process is terminated by a signal.
 
 ### ⚙️ Engineering
 
