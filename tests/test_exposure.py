@@ -217,7 +217,8 @@ def test_obstime_str(exposure):
     test_date = "2019-01-01 00:00:00.000"
     exposure.obstime = test_date
 
-    assert exposure.obstime.utc.iso == test_date
+    # The setter converts the string to a Time, but ty uses the assigned type.
+    assert exposure.obstime.utc.iso == test_date  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize("index", [None, 1])

@@ -41,25 +41,27 @@ async def test_logger(actor):
 
 async def test_check_abstract(camera_system):
     with pytest.raises(TypeError):
-        BaseCameraActor(camera_system)
+        # The test checks that it cannot be instantiated.
+        BaseCameraActor(camera_system)  # ty: ignore[abstract-class-instantiation]
 
 
 async def test_check_subclass(camera_system):
     class TestActor(BaseCameraActor, list):
-        def write(self):
+        def write(self, *args, **kwargs):
             pass
 
         def new_command(self):
             pass
 
-        def parse_command(self):
+        def parse_command(self, command):
             pass
 
         def start(self):
             pass
 
     with pytest.raises(RuntimeError):
-        TestActor(camera_system)
+        # list.__new__ does not check the abstract methods, so __init__ is called.
+        TestActor(camera_system)  # ty: ignore[abstract-class-instantiation]
 
 
 async def test_arguments_from_config(actor):

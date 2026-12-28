@@ -3,51 +3,56 @@ name: Test
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - '*.rst'
+    paths-ignore: &paths-ignore
+      - '**.md'
+      - 'docs/**'
+      - '.github/workflows/lint.yml'
+      - '.github/workflows/release.yml'
+      - '.gitignore'
+      - 'CODEOWNERS'
+      - 'noxfile.py'
+      - 'readthedocs.yml'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - '*.rst'
+    paths-ignore: *paths-ignore
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
+  test:
+    name: Test
 
-    env:
-      OBSERVATORY: APO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+
+    env:
+      OBSERVATORY: APO
+      UV_PYTHON: ${{ matrix.python-version }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-
       - name: Install package
         run: |
-          uv sync --no-dev
+          uv sync --locked --no-dev --group test
 
       - name: Test with pytest
         run: |
-          uv pip install pytest pytest-cov pytest-asyncio pytest-mock asynctest pytest-sugar
-          uv run pytest
+          uv run --no-sync pytest
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml

@@ -1,12 +1,12 @@
 [project]
 name = "sdss-basecam"
-version = "0.8.3a1"
+version = "0.9.0a1"
 description = "A base library for camera wrapping and actor."
 authors = [{ name = "José Sánchez-Gallego", email = "gallegoj@uw.edu" }]
 license = "BSD-3-Clause"
 readme = "README.md"
 
-requires-python = ">=3.8,<4"
+requires-python = ">=3.10,<4"
 
 dependencies = [
     "astropy>=5.2",
@@ -21,20 +21,12 @@ Documentation = "https://sdss-basecam.readthedocs.io/en/latest/"
 
 [dependency-groups]
 dev = [
+    { include-group = "test" },
     "ipython>=8.0.0",
     "matplotlib>=3.1.1",
-    "flake8>=3.7.9",
     "doc8>=0.8.0",
-    "pytest>=6.0.0",
-    "pytest-asyncio>=0.10.0",
-    "pytest-cov>=2.8.1",
-    "pytest-mock>=1.13.0",
-    "pytest-sugar>=0.9.2",
-    "isort>=5.0.0",
-    "coverage[toml]>=5.0",
     "ipdb>=0.12.3",
     "sphinx>=3.0.0",
-    "asynctest>=0.13.0",
     "sphinx-autodoc-typehints>=1.12.0",
     "sphinx-jsonschema>=1.16.7",
     "sphinx-click>=2.5.0",
@@ -44,11 +36,20 @@ dev = [
     "ruff>=0.5.2",
     "nox>=2021.6.12",
     "sphinx-autobuild>=2021.3.14",
+    "ty>=1.5.0",
+]
+test = [
+    "coverage[toml]>=5.0",
+    "pytest>=6.0.0",
+    "pytest-asyncio>=0.10.0",
+    "pytest-cov>=2.8.1",
+    "pytest-mock>=1.13.0",
+    "pytest-sugar>=0.9.2",
 ]
 
 [tool.ruff]
 line-length = 88
-target-version = 'py312'
+target-version = 'py310'
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
@@ -58,7 +59,7 @@ unfixable = ["F841"]
 "__init__.py" = ["F403", "F401", "E402"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ifoo"]
+known-first-party = ["basecam"]
 lines-after-imports = 2
 section-order = ["future", "standard-library", "typing", "third-party", "sdss", "first-party", "local-folder"]
 

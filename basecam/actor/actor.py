@@ -171,7 +171,9 @@ class BaseCameraActor(BaseActor):
                 )
 
 
-class CameraActor(BaseCameraActor, JSONActor):
+# clu.ClickParser.parse_command, inherited by all the actors, does not match the
+# signature in clu.BaseActor.
+class CameraActor(BaseCameraActor, JSONActor):  # ty: ignore[incompatible-method-override]
     """A camera actor that replies with JSONs using `~clu.actor.JSONActor`."""
 
     pass

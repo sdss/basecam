@@ -207,15 +207,15 @@ async def test_camera_warning(camera_system):
         camera = TestCamera("FAKE_UID", camera_system)
         camera.raise_camera_warning()
 
-    assert "FAKE_UID" in ww[0].message.args[0]
-    assert "this is a test" in ww[0].message.args[0]
+    assert "FAKE_UID" in str(ww[0].message)
+    assert "this is a test" in str(ww[0].message)
 
 
 async def test_camera_warning_no_self():
     with pytest.warns(CameraWarning) as ww:
         warnings.warn("test", CameraWarning)
 
-    assert " - " not in ww[0].message.args[0]
+    assert " - " not in str(ww[0].message)
 
 
 async def test_camera_warning_camera_system():
@@ -227,7 +227,7 @@ async def test_camera_warning_camera_system():
         camera_system = TestCameraSystem(VirtualCamera)
         camera_system.warns_camera_warning()
 
-    assert "CAMERA_SYSTEM - " in ww[0].message.args[0]
+    assert "CAMERA_SYSTEM - " in str(ww[0].message)
 
 
 async def test_camera_exception_unknown():
@@ -238,7 +238,7 @@ async def test_camera_exception_unknown():
     with pytest.warns(CameraWarning) as ww:
         Test().warns_camera_warning()
 
-    assert "UNKNOWN - " in ww[0].message.args[0]
+    assert "UNKNOWN - " in str(ww[0].message)
 
 
 @pytest.mark.skipif(

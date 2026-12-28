@@ -16,7 +16,8 @@ from basecam.actor import BaseCameraActor
 from .conftest import CameraSystemTester, VirtualCamera
 
 
-class ActorLegacyTest(BaseCameraActor, LegacyActor):
+# See the comment in CameraActor.
+class ActorLegacyTest(BaseCameraActor, LegacyActor):  # ty: ignore[incompatible-method-override]
     pass
 
 
@@ -30,10 +31,10 @@ async def actor_setup(config):
     """
     camera_system = CameraSystemTester(VirtualCamera, camera_config=config).setup()
 
-    actor = ActorLegacyTest.from_config(config, camera_system)  # type: ignore
-    actor = await clu.testing.setup_test_actor(actor)  # type: ignore
+    actor = ActorLegacyTest.from_config(config, camera_system)
+    actor = await clu.testing.setup_test_actor(actor)
 
-    actor._default_cameras = actor.default_cameras  # type: ignore
+    actor._default_cameras = actor.default_cameras
 
     yield actor
 

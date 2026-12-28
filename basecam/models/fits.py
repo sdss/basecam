@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 from copy import copy
 
-from typing import Any, Dict, List, Optional, TypeVar, Union
+from typing import Any, Dict, List, Optional, SupportsIndex, TypeVar, Union
 
 import astropy.io.fits
 import astropy.table
@@ -295,7 +295,7 @@ class HeaderModel(list):
     def append(self, card: _CardTypes):
         list.append(self, self._process_input(card))
 
-    def insert(self, idx: int, card: _CardTypes):
+    def insert(self, idx: SupportsIndex, card: _CardTypes):
         list.insert(self, idx, self._process_input(card))
 
     def to_header(

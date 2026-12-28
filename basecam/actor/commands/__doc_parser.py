@@ -10,7 +10,7 @@
 
 import copy
 
-from . import area, binning, camera_parser, shutter, temperature  # type: ignore
+from . import area, binning, camera_parser, shutter, temperature
 
 
 __doc_parser = copy.deepcopy(camera_parser)

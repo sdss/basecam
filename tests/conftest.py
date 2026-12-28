@@ -210,10 +210,10 @@ async def actor_setup(config):
 
     camera_system = CameraSystemTester(VirtualCamera, camera_config=config).setup()
 
-    actor = CameraActor.from_config(config, camera_system)  # type: ignore
-    actor = await clu.testing.setup_test_actor(actor)  # type: ignore
+    actor = CameraActor.from_config(config, camera_system)
+    actor = await clu.testing.setup_test_actor(actor)
 
-    actor._default_cameras = actor.default_cameras  # type: ignore
+    actor._default_cameras = actor.default_cameras
 
     yield actor
 

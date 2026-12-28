@@ -18,6 +18,7 @@ async def test_load_config():
     camera_system = CameraSystemTester(VirtualCamera, camera_config=TEST_CONFIG_FILE)
 
     assert isinstance(camera_system, CameraSystemTester)
+    assert camera_system._config is not None
     assert "test_camera" in camera_system._config
 
 

@@ -20,7 +20,7 @@ from basecam.models.fits import Extension, FITSModel, HeaderModel
 
 
 class MacroCardTest(models.MacroCard):
-    def macro(self, exposure, **kwargs):
+    def macro(self, exposure, context={}):
         return [
             ("KEYWORD1", 1, "The first card"),
             Card("KEYWORD2", 2),
@@ -142,7 +142,7 @@ def test_header_model_insert(exposure):
 def test_header_invalid_card():
     with pytest.raises(CardError):
         basic_header_model = models.basic_header_model
-        basic_header_model.insert(0, {})
+        basic_header_model.insert(0, {})  # ty: ignore[invalid-argument-type]
 
 
 def test_header_describe(exposure):
@@ -274,7 +274,7 @@ def test_card_no_default(exposure, value):
     card = models.Card("MYCARD", value=value)
 
     with pytest.raises(ValueError) as err:
-        assert card.evaluate(exposure=exposure)
+        card.evaluate(exposure=exposure)
 
     assert "The context does not include all the Card value placeholders" in str(err)
 
