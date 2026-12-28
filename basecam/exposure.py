@@ -40,19 +40,55 @@ from .utils import gzip_async
 __all__ = ["Exposure", "ImageNamer"]
 
 
+def _move_scale_cards(header: bytes) -> bytes:
+    """Moves ``BSCALE`` and ``BZERO`` to the end of a header, as stored in a file.
+
+    The cards are placed after the last one that is not blank or a commentary. The
+    size of the header does not change. Neither does its checksum, which is a sum of
+    4-byte words and does not depend on the order of the 80-byte cards.
+    """
+
+    cards = [header[ii : ii + 80] for ii in range(0, len(header), 80)]
+    end = next((ii for ii, card in enumerate(cards) if card.rstrip() == b"END"), None)
+    if end is None:
+        return header
+
+    scale = [
+        card
+        for keyword in (b"BSCALE  ", b"BZERO   ")
+        for card in cards[:end]
+        if card.startswith(keyword)
+    ]
+    others = [card for card in cards[:end] if card not in scale]
+
+    last = len(others)
+    while last > 0 and others[last - 1][:8].strip() in (b"", b"COMMENT", b"HISTORY"):
+        last -= 1
+
+    return b"".join(others[:last] + scale + others[last:] + cards[end:])
+
+
 def _write_hdulist(hdulist: HDUList, path: str, checksum: bool = True):
     """Writes an HDU list to a (local) file and fixes the compressed headers."""
 
     hdulist.writeto(path, checksum=checksum)
 
-    # Horrible hack to try to fix compressed headers. This rewrites the entire file.
-    with fits.open(path, mode="update") as update_hdu:
-        for ext in update_hdu:
-            if "BSCALE" in ext.header:
-                BSCALE = ext.header.pop("BSCALE", 1)
-                BZERO = ext.header.pop("BZERO", 2**15)
-                ext.header["BSCALE"] = BSCALE
-                ext.header["BZERO"] = BZERO
+    # Some software needs BSCALE and BZERO to be the last keywords. Change the file
+    # directly instead of opening it with astropy in update mode, which since version 7
+    # does not change the order in compressed images and removes their checksums. Using
+    # disable_image_compression would prevent that, but in astropy 6 it is not
+    # thread-safe and can disable the decompression of images in the entire process.
+    with fits.open(path) as written:
+        infos = [hdu.fileinfo() for hdu in written]
+
+    with open(path, "r+b") as file:
+        for info in infos:
+            file.seek(info["hdrLoc"])
+            header = file.read(info["datLoc"] - info["hdrLoc"])
+            new_header = _move_scale_cards(header)
+            if new_header != header:
+                file.seek(info["hdrLoc"])
+                file.write(new_header)
 
 
 def _check_overwrite(filename: str, overwrite: bool):

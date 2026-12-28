@@ -13,8 +13,6 @@ import pytest
 from basecam import CameraError
 from basecam.events import CameraEvent
 
-from .markers import bug
-
 
 async def test_bias(camera, mocker):
     mock = mocker.patch.object(
@@ -168,7 +166,6 @@ async def test_image_type_cannot_be_overridden(camera):
     assert exposure.stack == 2
 
 
-@bug("set_temperature is cancelled if the set point changes")
 async def test_set_temperature_set_point_changes(camera, fast_sleep):
     # The documentation says that it blocks until the set point changes.
     first = asyncio.create_task(camera.set_temperature(100))
@@ -177,6 +174,29 @@ async def test_set_temperature_set_point_changes(camera, fast_sleep):
 
     await asyncio.wait([first])
     assert not first.cancelled()
+    assert first.result() is False
+
+
+async def test_set_temperature_result(camera, fast_sleep):
+    assert await camera.set_temperature(100) is True
+
+
+async def test_set_temperature_cancelled(camera, mocker):
+    mocker.patch.object(camera, "_set_temperature_internal")
+    task = asyncio.create_task(camera.set_temperature(100))
+    await asyncio.sleep(0.01)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0)
+    assert camera._set_temperature_task.cancelled()
+
+
+async def test_set_temperature_read_fails(camera, mocker):
+    mocker.patch.object(camera, "_get_temperature_internal", side_effect=CameraError)
+    with pytest.raises(CameraError):
+        await camera.set_temperature(100)
 
 
 async def test_set_temperature_fails(camera, mocker):

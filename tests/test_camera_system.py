@@ -337,7 +337,6 @@ async def test_check_cameras_force(camera_system):
     assert [camera.uid for camera in camera_system.cameras] == ["FORCED"]
 
 
-@bug("the cameras after one that fails to connect are never added")
 async def test_check_cameras_one_fails(camera_system, mocker):
     connect = VirtualCamera._connect_internal
 
@@ -348,9 +347,20 @@ async def test_check_cameras_one_fails(camera_system, mocker):
 
     mocker.patch.object(VirtualCamera, "_connect_internal", _connect)
     mocker.patch.object(camera_system, "_connected_cameras", ["A", "B"])
-    mocker.patch.object(camera_system.loop, "call_exception_handler")
 
     await camera_system.start_camera_poller(0.01)
     await asyncio.sleep(0.1)
 
     assert "B" in [camera.uid for camera in camera_system.cameras]
+
+
+async def test_check_cameras_remove_fails(camera_system, mocker):
+    camera = await camera_system.add_camera("test_camera")
+    await camera_system.add_camera(uid="A")
+    mocker.patch.object(
+        camera, "_disconnect_internal", side_effect=CameraConnectionError
+    )
+    mocker.patch.object(camera_system, "_connected_cameras", ["B"])
+
+    await camera_system._check_cameras()
+    assert [camera.uid for camera in camera_system.cameras] == ["DEV_12345", "B"]

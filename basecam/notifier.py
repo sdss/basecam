@@ -58,17 +58,25 @@ class EventNotifier(object):
         payload : dict
             A dictionary with the information associated with the event.
 
+        Returns
+        -------
+        result : bool
+            `True` if the event was sent to all the listeners, `False` if any of
+            them filtered it out.
+
         """
 
         assert isinstance(event, enum.Enum), "event is not an enum."
 
+        sent_to_all = True
         for listener in self.listeners:
             if listener.filter_events and event not in listener.filter_events:
-                return False
+                sent_to_all = False
+                continue
 
             listener.put_nowait((event, payload))
 
-        return True
+        return sent_to_all
 
 
 class EventListener(asyncio.Queue):
@@ -112,7 +120,18 @@ class EventListener(asyncio.Queue):
 
             try:
                 for callback in self.callbacks:
-                    cb = callback(event, payload)
+                    try:
+                        cb = callback(event, payload)
+                    except Exception as err:
+                        # Report it, but continue processing events.
+                        asyncio.get_running_loop().call_exception_handler(
+                            {
+                                "message": "failed running listener callback",
+                                "exception": err,
+                            }
+                        )
+                        continue
+
                     if asyncio.iscoroutine(cb):
                         asyncio.create_task(cb)
 

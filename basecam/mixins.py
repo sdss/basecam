@@ -132,6 +132,12 @@ class CoolerMixIn(object, metaclass=abc.ABCMeta):
         temperature : float
             The goal temperature, in degrees Celsius.
 
+        Returns
+        -------
+        reached : bool
+            `True` if the temperature was reached, `False` if the set point was
+            replaced before that.
+
         """
 
         async def _wait_for_temp(temp):
@@ -148,8 +154,21 @@ class CoolerMixIn(object, metaclass=abc.ABCMeta):
         self.notify(CameraEvent.NEW_SET_POINT, {"temperature": temperature})
 
         loop = asyncio.get_event_loop()
-        self._set_temperature_task = loop.create_task(_wait_for_temp(temperature))
-        await self._set_temperature_task
+        task = loop.create_task(_wait_for_temp(temperature))
+        self._set_temperature_task = task
+
+        try:
+            # Does not raise an error if the task is cancelled by a new set point.
+            await asyncio.wait([task])
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
+        if task.cancelled():
+            return False
+
+        task.result()  # Raises the error if the task failed.
+        return True
 
     @abc.abstractmethod
     async def _set_temperature_internal(self, temperature):

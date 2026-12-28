@@ -13,8 +13,6 @@ import pytest
 from basecam.events import CameraEvent, CameraSystemEvent
 from basecam.notifier import EventListener, EventNotifier
 
-from .markers import bug
-
 
 @pytest.fixture()
 async def listener():
@@ -229,7 +227,6 @@ async def test_filter_several_events(mocker):
     ]
 
 
-@bug("an event ignored by a listener is not sent to the ones registered after it")
 async def test_filter_does_not_affect_other_listeners(listener):
     filtered = EventListener(filter_events=CameraEvent.EXPOSURE_DONE, autostart=False)
     received = []
@@ -238,35 +235,26 @@ async def test_filter_does_not_affect_other_listeners(listener):
     notifier = EventNotifier()
     notifier.register_listener(filtered)
     notifier.register_listener(listener)
-    notifier.notify(CameraEvent.EXPOSURE_READING)
+    assert notifier.notify(CameraEvent.EXPOSURE_READING) is False
     await listener.wait_until_processed(1)
 
     assert received == [CameraEvent.EXPOSURE_READING]
 
 
-@bug("an error in a callback stops the listener")
-async def test_callback_error():
-    received = []
-
-    def callback(event, payload):
-        received.append(event)
-        if len(received) == 1:
-            raise ValueError
-
-    listener = EventListener()
+async def test_callback_error(listener, mocker):
+    handler = mocker.patch.object(asyncio.get_running_loop(), "call_exception_handler")
+    failing = mocker.MagicMock(side_effect=ValueError)
+    callback = mocker.MagicMock()
+    listener.register_callback(failing)
     listener.register_callback(callback)
 
     for _ in range(2):
         listener.put_nowait((CameraEvent.EXPOSURE_DONE, {}))
-    await listener.wait_until_processed(0.1)
+    assert await listener.wait_until_processed(1) is True
 
-    task = listener.listerner_task
-    assert task is not None
-    if task.done():
-        task.exception()  # Prevents a warning because it was never retrieved.
-
-    assert len(received) == 2
-    await listener.stop_listening()
+    # The error is reported and the events reach all the callbacks.
+    assert failing.call_count == callback.call_count == handler.call_count == 2
+    assert isinstance(handler.call_args.args[0]["exception"], ValueError)
 
 
 async def test_listener_no_autostart(mocker):

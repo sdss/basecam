@@ -144,6 +144,11 @@ async def expose_one_camera(
     except ExposureError as ee:
         command.error(error={"camera": camera.name, "error": str(ee)})
         return False
+    except Exception as err:
+        # Do not raise. The command must wait until all the cameras have finished.
+        command.actor.log.error(f"Unexpected error in {camera.name!r}.", exc_info=err)
+        command.error(error={"camera": camera.name, "error": repr(err)})
+        return False
 
 
 @camera_parser.command()
@@ -270,9 +275,6 @@ async def expose(
 
         try:
             results = await asyncio.gather(*jobs)
-        except Exception as err:
-            command.error(err)
-            results = (False,)
         finally:
             # Wait until the messages sent by the notifier have been output, including
             # the filenames. This should be immediate, but do not block forever.

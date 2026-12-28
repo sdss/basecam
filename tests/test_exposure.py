@@ -10,8 +10,8 @@ import asyncio
 import os
 import shutil
 import threading
+import warnings
 
-import astropy
 import numpy
 import pytest
 from astropy.io import fits
@@ -23,7 +23,7 @@ from sdsstools.time import get_sjd
 import basecam
 from basecam import exposure as exposure_module
 from basecam.exceptions import ExposureError
-from basecam.exposure import ImageNamer
+from basecam.exposure import Exposure, ImageNamer, _move_scale_cards
 from basecam.models import (
     Extension,
     FITSModel,
@@ -385,10 +385,6 @@ async def test_exposure_write_basic_fz(exposure, tmp_path):
         assert hdul[1].header["ZCMPTYPE"] == "RICE_1"
 
 
-@bug(
-    "compressed images do not have checksums with astropy 7 and later",
-    condition=int(astropy.__version__.split(".")[0]) >= 7,
-)
 async def test_exposure_write_compressed_checksum(exposure, tmp_path):
     exposure.fits_model = basic_fz_fits_model
     await exposure.write(tmp_path / "test.fits.fz", checksum=True)
@@ -396,6 +392,72 @@ async def test_exposure_write_compressed_checksum(exposure, tmp_path):
     with fits.open(tmp_path / "test.fits.fz", disable_image_compression=True) as hdul:
         assert "CHECKSUM" in hdul[1].header
         assert "DATASUM" in hdul[1].header
+        keywords = [keyword for keyword in hdul[1].header if keyword]
+        assert keywords[-2:] == ["BSCALE", "BZERO"]
+
+    # Astropy emits a warning if the checksums are not valid.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with fits.open(
+            tmp_path / "test.fits.fz", checksum=True, disable_image_compression=True
+        ) as hdul:
+            assert hdul[1].data is not None
+
+
+async def test_exposure_write_compressed_concurrent(camera, tmp_path):
+    # Images from several cameras are written at the same time in different threads.
+    # This must not change how astropy opens compressed images.
+    data = numpy.arange(10000, dtype=numpy.uint16).reshape(100, 100) + 40000
+    paths = [tmp_path / f"test-{ii}.fits.fz" for ii in range(50)]
+
+    exposures = []
+    for _ in paths:
+        exposure = Exposure(camera, data=data, fits_model=basic_fz_fits_model)
+        exposure.exptime = 1.0
+        exposures.append(exposure)
+
+    await asyncio.gather(*[exp.write(path) for exp, path in zip(exposures, paths)])
+
+    for path in paths:
+        with fits.open(path) as hdul:
+            assert isinstance(hdul[1], fits.CompImageHDU)
+            assert numpy.array_equal(hdul[1].data, data)
+
+
+def test_move_scale_cards():
+    def to_bytes(cards):
+        return b"".join(card.ljust(80).encode() for card in cards)
+
+    header = to_bytes(
+        [
+            "SIMPLE  =                    T",
+            "BZERO   =                32768",
+            "BSCALE  =                    1",
+            "EXPTIME =                  1.0",
+            "COMMENT A comment",
+            "",
+            "END",
+            "",
+        ]
+    )
+    expected = to_bytes(
+        [
+            "SIMPLE  =                    T",
+            "EXPTIME =                  1.0",
+            "BSCALE  =                    1",
+            "BZERO   =                32768",
+            "COMMENT A comment",
+            "",
+            "END",
+            "",
+        ]
+    )
+
+    assert _move_scale_cards(header) == expected
+    assert _move_scale_cards(expected) == expected
+
+    # Not a FITS header.
+    assert _move_scale_cards(b"something else") == b"something else"
 
 
 async def test_exposure_write_context(exposure, tmp_path):
@@ -406,14 +468,13 @@ async def test_exposure_write_context(exposure, tmp_path):
     assert fits.getheader(tmp_path / "test.fits")["OBSERVER"] == "Someone"
 
 
-@bug("the image is not written if the value of a card is NaN")
 async def test_exposure_write_nan_card(exposure, tmp_path):
     exposure.fits_model = FITSModel(
         [Extension(header_model=HeaderModel([("CCDTEMP", "{temperature}")]))]
     )
     context = {"temperature": float("nan")}
     await exposure.write(tmp_path / "test.fits", context=context, retry=False)
-    assert (tmp_path / "test.fits").exists()
+    assert fits.getheader(tmp_path / "test.fits")["CCDTEMP"] == "nan"
 
 
 def test_image_namer_camera_and_date(camera, tmp_path):

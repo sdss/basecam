@@ -6,6 +6,8 @@
 # @Filename: test_models.py
 # @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
 
+from typing import Any
+
 import astropy.io.fits
 import astropy.table
 import astropy.wcs
@@ -396,12 +398,27 @@ def test_card_type(exposure):
     assert Card("MYCARD", "5", type=str).evaluate(exposure).value == "5"
 
 
-@bug("the values nan and inf are cast to floats, which are not valid in FITS")
 @pytest.mark.parametrize("value", ["nan", "inf", "Infinity"])
 def test_autocast_not_finite(exposure, value):
     # The documentation says that it falls back to a string.
     header = HeaderModel([Card("MYCARD", value)]).to_header(exposure)
     assert header["MYCARD"] == value
+
+
+@pytest.mark.parametrize("value", [float("nan"), numpy.float32("inf")])
+def test_not_finite_values(exposure, value):
+    class NotFiniteMacro(models.MacroCard):
+        def macro(self, exposure, context={}):
+            return [("MACRO", value, "A comment")]
+
+    cards: list[Any] = [
+        Card("FUNC", lambda: value),
+        Card("TYPE", "{value}", type=float),
+        NotFiniteMacro(),
+    ]
+    header = HeaderModel(cards).to_header(exposure, context={"value": value})
+    assert list(header.values()) == [str(value)] * 3
+    assert header.comments["MACRO"] == "A comment"
 
 
 @bug("the default value of a card is ignored if it is 0, False, or empty")

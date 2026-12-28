@@ -15,7 +15,7 @@ import os
 import pathlib
 import time
 import warnings
-from logging import INFO, WARNING
+from logging import ERROR, INFO, WARNING
 
 from typing import (
     Any,
@@ -287,8 +287,12 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
                 )
                 to_remove.append(camera.name)
 
+        # A camera that fails must not affect the others. It will be tried again.
         for camera_name in to_remove:
-            await self.remove_camera(camera_name)
+            try:
+                await self.remove_camera(camera_name)
+            except Exception as err:
+                self.log(f"failed to remove camera {camera_name!r}: {err!r}", ERROR)
 
         # Checks cameras that are connected.
         camera_uids = [camera.uid for camera in self.cameras]
@@ -301,7 +305,10 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
                 continue
             else:
                 self.log(f"detected new camera with UID {uid!r}.", INFO)
-                await self.add_camera(uid=uid)
+                try:
+                    await self.add_camera(uid=uid)
+                except Exception as err:
+                    self.log(f"failed to add camera {uid!r}: {err!r}", ERROR)
 
     @abc.abstractmethod
     def list_available_cameras(self) -> List[str]:
@@ -908,6 +915,8 @@ class BaseCamera(LoggerMixIn, metaclass=abc.ABCMeta):
         except CameraConnectionError as ee:
             self.notify(CameraEvent.CAMERA_DISCONNECT_FAILED)
             raise CameraConnectionError(f"failed to disconnect: {ee}")
+
+        self.connected = False
 
         self.log("camera has been disconnected.")
         self.notify(CameraEvent.CAMERA_DISCONNECTED)
