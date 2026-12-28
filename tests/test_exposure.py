@@ -33,8 +33,6 @@ from basecam.models import (
     basic_header_model,
 )
 
-from .markers import bug
-
 
 def test_exposure_no_model(exposure):
     exposure.fits_model = None
@@ -315,10 +313,22 @@ def test_image_name_dirname_changes(camera, tmp_path):
     assert image_namer(camera=camera) == tmp_path / "test_camera_0001.fits.fz"
 
 
-@bug("an extra HDU with index 0 is appended at the end")
 def test_exposure_extra_hdu_first(exposure):
     exposure.add_hdu(ImageHDU(numpy.ones((3, 3))), index=0)
     assert exposure.to_hdu()[0].data.shape == (3, 3)
+
+
+async def test_exposure_extra_table_first(exposure, tmp_path):
+    # A table cannot be the primary HDU, so astropy adds an empty one before it.
+    exposure.fits_model = basic_fits_model
+    exposure.add_hdu(BinTableHDU(Table({"a": [1, 2]}), name="TABLE"), index=0)
+    await exposure.write(tmp_path / "test.fits")
+
+    with fits.open(tmp_path / "test.fits") as hdul:
+        assert [hdu.data is None for hdu in hdul] == [True, False, False]
+        assert hdul[1].name == "TABLE"
+        assert numpy.array_equal(hdul[2].data, exposure.data)
+        assert hdul[2].header["CAMNAME"] == "test_camera"
 
 
 def test_exposure_extra_hdu_invalid(exposure):

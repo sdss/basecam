@@ -244,7 +244,7 @@ class Exposure(object):
 
         hdulist = fits_model.to_hdu(self, context=context)
         for hdu, index in self._extra_hdus:
-            if index:
+            if index is not None:
                 hdulist.insert(index, hdu)
             else:
                 hdulist.append(hdu)
