@@ -51,12 +51,12 @@ Finally, you'll also need to override the ``__version__`` property, which must r
 BaseCamera
 ----------
 
-`.BaseCamera` must implement all the minimal features to control the camera. This includes connecting and disconnecting it, retrieving its status and unique identifier, and exposing and reading the camera. The camera system and camra configuration passed by `.add_camera` can be accessed from the ``camera_system`` and ``camera_config`` attributes, respectively.
+`.BaseCamera` must implement all the minimal features to control the camera. This includes connecting and disconnecting it, retrieving its status and unique identifier, and exposing and reading the camera. The camera system and camra configuration passed by `.add_camera` can be accessed from the ``camera_system`` and ``camera_params`` attributes, respectively.
 
 `async def _connect_internal <._connect_internal>`
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Opens the camera and makes sure it's ready to be accessed. It must raise a `.CameraConnectionError` if the connection fails. The signature of the method must include any keyword parameter that is needed to connect the camera, which must be the same as the parameters in the ``connection_params`` section in the camera configuration.
+Opens the camera and makes sure it's ready to be accessed. It must raise a `.CameraConnectionError` if the connection fails. The signature of the method must include any keyword parameter that is needed to connect the camera, which must be the same as the parameters in the ``connection`` section in the camera configuration.
 
     async def _connect_internal(self, serial=None):
 

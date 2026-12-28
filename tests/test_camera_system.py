@@ -199,7 +199,7 @@ async def test_setup(config):
     assert camera_system.running is True
 
 
-async def test_disconnect(camera_system):
+async def test_disconnect(camera_system, system_events):
     camera = await camera_system.add_camera("test_camera")
     await camera_system.start_camera_poller(0.1)
     await camera_system.disconnect()
@@ -207,9 +207,32 @@ async def test_disconnect(camera_system):
     assert camera_system.running is False
     assert camera_system._camera_poller.running is False
 
-    # It does not disconnect the cameras.
-    assert camera_system.cameras == [camera]
-    assert camera.connected is True
+    assert camera_system.cameras == []
+    assert camera.connected is False
+    assert system_events.call_args.args == (
+        CameraSystemEvent.CAMERA_REMOVED,
+        {"uid": "DEV_12345", "name": "test_camera"},
+    )
+
+
+async def test_disconnect_camera_fails(camera_system, mocker):
+    cameras = [await camera_system.add_camera(uid=uid) for uid in ["A", "B", "C"]]
+    mocker.patch.object(
+        cameras[0], "_disconnect_internal", side_effect=CameraConnectionError("failed")
+    )
+
+    # Libraries can disconnect the cameras before. Do not do it twice.
+    await cameras[1].disconnect()
+    disconnect = mocker.spy(cameras[1], "_disconnect_internal")
+
+    log = mocker.spy(camera_system, "log")
+    await camera_system.disconnect()
+
+    assert camera_system.running is False
+    assert camera_system.cameras == [cameras[0]]
+    assert [camera.connected for camera in cameras] == [True, False, False]
+    assert any("failed to disconnect camera 'A'" in cc.args[0] for cc in log.mock_calls)
+    disconnect.assert_not_called()
 
 
 async def test_add_camera_from_config(camera_system, system_events):

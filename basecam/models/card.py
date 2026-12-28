@@ -102,7 +102,8 @@ class Card(object):
     type
         The type of the card value. The value will be casted after processing.
     autocast
-        If `True` and ``type`` is not defined, tries to cast the value.
+        If `True` and ``type`` is not defined, tries to cast the value. Integers with
+        leading zeros are not cast.
     fargs
         If ``value`` is a callable, the arguments to pass to it when it gets
         called. The arguments are evaluated following the same rules as with
@@ -267,6 +268,9 @@ class Card(object):
                 rendered_value = False
             elif re.match("^none$", rendered_value, re.IGNORECASE):
                 rendered_value = "None" if self._default is None else self._default
+            elif re.match(r"^[+-]?0[0-9]+$|.*_", rendered_value):
+                # Python accepts these as numbers, but they are probably identifiers.
+                pass
             else:
                 try:
                     rendered_value = int(rendered_value)
@@ -564,23 +568,27 @@ DEFAULT_CARDS: Dict[str, DefaultCard] = {
         value="{__camera__.name}",
         comment="Camera name",
         default="NA",
+        type=str,
     ),
     "CAMUID": DefaultCard(
         "CAMUID",
         value="{__camera__.uid}",
         comment="Camera UID",
         default="NA",
+        type=str,
     ),
     "VCAM": DefaultCard(
         "VCAM",
         value="{__camera__.__version__}",
         comment="Version of the camera library",
         default="NA",
+        type=str,
     ),
     "BASECAMV": DefaultCard(
         "BASECAMV",
         value=__version__,
         comment="Basecam version",
         default="NA",
+        type=str,
     ),
 }

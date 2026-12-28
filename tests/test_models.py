@@ -377,14 +377,27 @@ def test_header_bad_default_card(exposure):
         ("none", "None"),
         ("None", "None"),
         (5, 5),
-        # Identifiers that look like a number lose the format.
-        ("0012", 12),
+        ("0", 0),
+        ("-5", -5),
+        ("0.5", 0.5),
+        # Identifiers that look like a number keep the format.
+        ("0012", "0012"),
+        ("12_34", "12_34"),
     ],
 )
 def test_autocast(exposure, value, expected):
     result = Card("MYCARD", value=value).evaluate(exposure).value
     assert result == expected
     assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize("identifier", ["0012", "12", "1E5", "none"])
+def test_identifier_cards(exposure, mocker, identifier):
+    for attr in ["name", "uid", "__version__"]:
+        mocker.patch.object(exposure.camera, attr, identifier)
+
+    header = HeaderModel(["CAMNAME", "CAMUID", "VCAM"]).to_header(exposure)
+    assert list(header.values()) == [identifier] * 3
 
 
 def test_no_autocast(exposure):
@@ -589,8 +602,47 @@ def test_fits_model_copy(exposure):
     assert isinstance(copy, FITSModel)
     assert len(model) == 1
 
-    # It's a shallow copy. A change in the extension also affects the original.
-    assert copy[0] is model[0]
+
+def test_fits_model_copy_extensions():
+    context = {}
+    group = CardGroup([("B", 2)], name="group")
+    extension = Extension(
+        name="A",
+        header_model=HeaderModel([("A", 1), group, None]),
+        compressed="HCOMPRESS_1",
+        compression_params={"hcomp_scale": 2},
+    )
+    model = FITSModel([extension], context=context)
+
+    copy = model.copy()
+    assert copy[0].name == "A"
+    assert copy[0].header_model is not None
+    assert len(copy[0].header_model) == 3
+    assert copy[0].header_model[1].name == "group"
+
+    copy[0].compressed = False
+    copy[0]._compression_params["hcomp_scale"] = 5
+    copy[0].header_model.append(("C", 3))
+    copy[0].header_model[1].append(("D", 4))
+
+    assert extension.compressed == "HCOMPRESS_1"
+    assert extension._compression_params == {"hcomp_scale": 2}
+    assert extension.header_model is not None
+    assert len(extension.header_model) == 3
+    assert len(group) == 1
+
+    # The actor updates the context of the original model.
+    assert copy.context is context
+
+
+async def test_exposure_header_model_not_shared(camera):
+    # Some libraries add cards to the model of each exposure.
+    for value in [1, 2]:
+        exposure = await camera.expose(1)
+        exposure.fits_model[0].header_model.append(("MYCARD", value))
+        header = exposure.to_hdu()[0].header
+        assert header["MYCARD"] == value
+        assert header.count("MYCARD") == 1
 
 
 def test_extension_compression_params(exposure, tmp_path):

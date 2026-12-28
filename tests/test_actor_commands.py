@@ -798,14 +798,25 @@ async def test_expose_num(actor):
     assert os.path.basename(filename) == "test_camera-0012.fits"
 
 
-@pytest.mark.filterwarnings("ignore:Retrying after exposure")
-async def test_expose_count_same_name(actor):
-    # The second image has the same name. It's taken, but it cannot be written.
-    command = await actor.invoke_mock_command("expose 1 --count 2 --num 5")
+async def test_expose_count_num(actor):
+    command = await actor.invoke_mock_command("expose 1 --count 3 --num 0")
+
+    assert command.status.did_succeed
+    filenames = [ff["filename"] for ff in get_keyword(actor, "filename")]
+    assert [os.path.basename(filename) for filename in filenames] == [
+        f"test_camera-{num:04d}.fits" for num in range(3)
+    ]
+
+
+async def test_expose_count_filename(actor, mocker, tmp_path):
+    expose = mocker.spy(actor.camera_system.cameras[0], "expose")
+    command = await actor.invoke_mock_command(
+        f"expose 1 --count 2 --filename {tmp_path}/a.fits"
+    )
 
     assert command.status.did_fail
-    assert len(get_keyword(actor, "filename")) == 1
-    assert "already exists" in str(get_keyword(actor, "error"))
+    assert "--filename cannot be used with --count." in actor.mock_replies
+    expose.assert_not_called()
 
 
 async def test_report_exposure_state_ignored_events(actor):

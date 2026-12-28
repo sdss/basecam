@@ -187,14 +187,15 @@ async def expose_one_camera(
     type=str,
     default=None,
     show_default=True,
-    help="Filename of the imaga to save.",
+    help="Filename of the image to save. Cannot be used with --count.",
 )
 @click.option(
     "-n",
     "--num",
     type=int,
     default=None,
-    help="Sequence number for this exposure filename.",
+    help="Sequence number for this exposure filename. With --count, the number of "
+    "the first exposure.",
 )
 @click.option(
     "--stack",
@@ -231,7 +232,13 @@ async def expose(
 ):
     """Exposes and writes an image to disk."""
 
+    if filename and count > 1:
+        return command.fail("--filename cannot be used with --count.")
+
     for nexp in range(1, count + 1):
+        # If --num is passed, it is the number of the first exposure.
+        nexp_num = None if num is None else num + nexp - 1
+
         if count > 1:
             command.info(f"Taking exposure {nexp} of {count}")
 
@@ -264,7 +271,7 @@ async def expose(
                         image_type,
                         stack,
                         filename,
-                        num,
+                        nexp_num,
                         no_postprocess,
                         **exposure_kwargs,
                     )
