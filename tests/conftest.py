@@ -203,6 +203,8 @@ def restore_global_state():
         ClickParser.context_obj,
         basic_fits_model.context,
         camera_parser.commands,
+        camera_parser._commands,
+        camera_parser._aliases,
     ]
     dict_copies = [dict(shared) for shared in shared_dicts]
     header_copy = list(basic_header_model)

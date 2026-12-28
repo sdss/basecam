@@ -68,7 +68,7 @@ async def reconnect(command, cameras, timeout):
         try:
             await asyncio.wait_for(camera.connect(force=True), timeout=timeout)
             command.info(
-                camera=camera.name, error=f"camera {camera.name!r} was reconnected."
+                camera=camera.name, text=f"camera {camera.name!r} was reconnected."
             )
         except CameraConnectionError as ee:
             command.error(

@@ -12,7 +12,16 @@ import os
 from typing import Any, Dict
 
 
-__all__ = ["get_cameras", "get_schema"]
+__all__ = ["find_camera", "get_cameras", "get_schema"]
+
+
+def find_camera(camera_system, camera):
+    """Returns the connected camera with a given name or, if there is none, UID.
+
+    Returns `False` if the camera is not found.
+    """
+
+    return camera_system.get_camera(name=camera) or camera_system.get_camera(uid=camera)
 
 
 def get_cameras(command, cameras=None, check_cameras=True, fail_command=False):
@@ -23,7 +32,7 @@ def get_cameras(command, cameras=None, check_cameras=True, fail_command=False):
     command
         The command that wants to access the cameras.
     cameras : list
-        The list of camera names passed to the command.
+        The list of camera names or UIDs passed to the command.
     check_cameras : bool
         If any of the cameras is not connected, returns `False`.
     fail_command : bool
@@ -51,12 +60,14 @@ def get_cameras(command, cameras=None, check_cameras=True, fail_command=False):
 
     camera_instances = []
     for camera in cameras:
-        camera_instance = command.actor.camera_system.get_camera(name=camera)
+        camera_instance = find_camera(command.actor.camera_system, camera)
         if camera_instance is False:
             if fail_command:
                 command.fail(text=f"camera {camera} is not connected.")
             return False
-        camera_instances.append(camera_instance)
+        # The same camera could be selected by name and by UID.
+        if camera_instance not in camera_instances:
+            camera_instances.append(camera_instance)
 
     if check_cameras:
         for camera_instance in camera_instances:

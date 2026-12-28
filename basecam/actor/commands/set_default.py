@@ -8,6 +8,7 @@
 
 import click
 
+from ..tools import find_camera
 from .base import camera_parser
 
 
@@ -35,16 +36,14 @@ async def set_default(command, cameras, force):
                 camera_names.append(camera_split)
 
     for camera_name in camera_names:
-        camera = camera_system.get_camera(name=camera_name)
+        camera = find_camera(camera_system, camera_name)
 
         if not camera:
             msg = f"camera {camera_name} is not connected."
             if force:
                 command.write("w", text=msg)
             else:
-                return command.fail(
-                    camera=camera.name, text=f"camera {camera_name} is not connected."
-                )
+                return command.fail(text=msg)
 
     command.actor.set_default_cameras(camera_names)
 

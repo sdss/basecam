@@ -558,7 +558,12 @@ class BaseCamera(LoggerMixIn, metaclass=abc.ABCMeta):
         new exposures. If not provided, uses ``'{camera.name}-{num:04d}.fits'``
         where ``camera.name`` is the name of the camera, and ``num`` is a
         sequential counter.
+    status_error : Exception
+        The error raised the last time that the status was requested from the camera,
+        or `None` if it did not fail.
     """
+
+    status_error: Optional[Exception] = None
 
     fits_model = basic_fits_model
     image_namer = ImageNamer(
@@ -686,12 +691,20 @@ class BaseCamera(LoggerMixIn, metaclass=abc.ABCMeta):
         update
             If `True`, retrieves the status from the camera; otherwise returns
             the last cached status.
+
+        Returns
+        -------
+        status
+            The status values. If the camera fails to report them, logs a warning,
+            sets `.status_error`, and returns an empty dictionary.
         """
 
         if update or not self._status:
+            self.status_error = None
             try:
                 self._status = self._status_internal()
             except Exception as err:
+                self.status_error = err
                 self.log(f"Failed to receive status: {err}", WARNING)
                 self._status = {}
 
@@ -845,8 +858,11 @@ class BaseCamera(LoggerMixIn, metaclass=abc.ABCMeta):
         if postprocess:
             try:
                 exposure = await self._post_process_internal(exposure, **kwargs)
-            except ExposureError:
-                self.notify(CameraEvent.EXPOSURE_POST_PROCESS_FAILED)
+            except ExposureError as err:
+                self.notify(
+                    CameraEvent.EXPOSURE_POST_PROCESS_FAILED,
+                    {"error": str(err)},
+                )
                 raise
 
         if write:

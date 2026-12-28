@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
+from collections import ChainMap
 
 from typing import List, Optional, Union
 
@@ -22,6 +24,7 @@ from basecam import CameraSystem, EventListener
 from basecam.exceptions import CameraWarning
 
 from . import commands
+from .tools import find_camera
 
 
 __all__ = ["BaseCameraActor", "CameraActor", "BasecamCommand"]
@@ -50,7 +53,8 @@ class BaseCameraActor(BaseActor):
     command_parser
         The list of commands to use. It must be a command group deriving from
         `~clu.parsers.click.CluGroup` containing all the commands to use. If
-        ``commands=None``, uses the internal command set.
+        ``commands=None``, uses the internal command set. The commands that depend
+        on the mixins of the camera are only added to the internal command set.
     schema
         The path to the JSONSchema file with the actor datamodel. If ``"internal"``,
         uses the default ``basecam`` model; `None` disables model validation.
@@ -86,6 +90,10 @@ class BaseCameraActor(BaseActor):
         self.log: SDSSLogger
         self.parser = command_parser or commands.camera_parser
 
+        is_internal_parser = self.parser is commands.camera_parser
+        if is_internal_parser:
+            self.parser = self._copy_parser(commands.camera_parser)
+
         if schema == "internal":
             schema = os.path.join(os.path.dirname(__file__), "schema.json")
 
@@ -93,7 +101,7 @@ class BaseCameraActor(BaseActor):
 
         # Add commands that depend on what mixins the base camera has
         # been subclassed with.
-        if self.parser == commands.camera_parser:
+        if is_internal_parser:
             self._add_optional_commands()
 
         # Output camera_system log messages as keywords.
@@ -125,13 +133,27 @@ class BaseCameraActor(BaseActor):
 
         raise RuntimeError(error)
 
+    @staticmethod
+    def _copy_parser(parser: clu.parsers.click.CluGroup) -> clu.parsers.click.CluGroup:
+        """Returns a parser to which commands can be added without affecting others.
+
+        The commands that are added to the original parser, even after creating the
+        copy, are also available in the copy.
+        """
+
+        new_parser = copy.copy(parser)
+        for attr in ["commands", "_commands", "_aliases"]:
+            setattr(new_parser, attr, ChainMap({}, getattr(parser, attr)))
+
+        return new_parser
+
     def _add_optional_commands(self):
         """Adds commands and groups based on the mixins present."""
 
         camera_class = self.camera_system.camera_class
         assert camera_class is not None
 
-        for mixin in camera_class.__bases__:
+        for mixin in camera_class.__mro__:
             mixin_name = mixin.__name__
             if mixin_name in commands._MIXIN_TO_COMMANDS:
                 for command in commands._MIXIN_TO_COMMANDS[mixin_name]:
@@ -146,8 +168,8 @@ class BaseCameraActor(BaseActor):
         Parameters
         ----------
         cameras : str or list
-            A list of camera names or a string with comma-separated camera
-            names. If `None`, no cameras will be considered default and
+            A list of camera names or UIDs, or a string with comma-separated names
+            or UIDs. If `None`, no cameras will be considered default and
             commands will fail if they do not specify a camera.
 
         """
@@ -163,9 +185,8 @@ class BaseCameraActor(BaseActor):
         else:
             raise ValueError(f"invalid data type for cameras={cameras!r}")
 
-        connected_cameras = [camera.name for camera in self.camera_system.cameras]
         for camera in self.default_cameras:
-            if camera not in connected_cameras:
+            if not find_camera(self.camera_system, camera):
                 self.log.warning(
                     f"camera {camera!r} made default but is not connected."
                 )

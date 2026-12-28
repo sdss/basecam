@@ -71,6 +71,6 @@ async def area(command, cameras, area, reset):
                 failed = True
 
     if failed:
-        return command.fail("failed to set binning for one or more cameras.")
+        return command.fail("failed to set the image area for one or more cameras.")
     else:
         return command.finish()
