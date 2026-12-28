@@ -30,7 +30,6 @@
   * `BaseCamera.disconnect()` sets `connected` to `False`. The `reconnect` command accepts cameras that are not connected.
   * A camera that cannot be added or removed does not prevent the camera poller from handling the others.
   * `expose` waits for all the cameras if there is an unexpected error in one of them, and outputs the error.
-
 * [#56](https://github.com/sdss/basecam/pull/56):
   * Report the post-processing of an exposure, and its error if it fails, as part of `exposure_state`. The event `EXPOSURE_POST_PROCESS_FAILED` includes the error.
   * `status` fails if a camera does not report its status, after outputting the status of the others. The error is available as `BaseCamera.status_error`.
