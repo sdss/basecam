@@ -30,7 +30,6 @@ from basecam.exposure import ImageNamer
 from basecam.models import Extension, FITSModel
 
 from .conftest import EXPOSURE_DIR, CameraSystemTester, VirtualCamera
-from .markers import bug
 
 
 async def test_camera(camera):
@@ -502,13 +501,11 @@ async def test_expose_num(camera):
     assert os.path.basename(exposure.filename) == "test_camera-0015.fits"
 
 
-@bug("the sequence number 0 is ignored")
 async def test_expose_num_zero(camera):
     exposure = await camera.expose(1, num=0)
     assert os.path.basename(exposure.filename) == "test_camera-0000.fits"
 
 
-@bug("the cameras without an image namer share the sequence number")
 async def test_default_image_namer_sequence(camera_system):
     names = []
     for uid in ["A", "B"]:
@@ -519,7 +516,6 @@ async def test_default_image_namer_sequence(camera_system):
     assert names == ["A-0001.fits", "B-0001.fits"]
 
 
-@bug("the directory of the images is evaluated with the last camera created")
 async def test_default_image_namer_dirname(camera_system, tmp_path, monkeypatch):
     class Camera(VirtualCamera):
         image_namer = ImageNamer()
@@ -529,3 +525,33 @@ async def test_default_image_namer_dirname(camera_system, tmp_path, monkeypatch)
 
     exposure = await cameras[0].expose(1)
     assert exposure.filename == str(tmp_path / "A" / "A-0001.fits")
+
+
+@pytest.mark.parametrize("overwrite", [True, False])
+@pytest.mark.parametrize(
+    "dirname, basename, expected",
+    [
+        # Different names. Each camera has its own sequence.
+        ("", "{camera.name}-{num}.fits", ["A-1", "B-1", "A-2", "B-2"]),
+        # The names are the same. The images must not collide.
+        ("", "img-{num}.fits", ["img-1", "img-2", "img-3", "img-4"]),
+        # Same names but different directories.
+        (
+            "/{camera.name}",
+            "img-{num}.fits",
+            ["A/img-1", "B/img-1"] + ["A/img-2", "B/img-2"],
+        ),
+    ],
+)
+def test_shared_image_namer(
+    camera_system, tmp_path, overwrite, dirname, basename, expected
+):
+    namer = ImageNamer(basename, dirname=f"{tmp_path}{dirname}", overwrite=overwrite)
+    cameras = [
+        VirtualCamera(uid, camera_system, image_namer=namer) for uid in ["A", "B"]
+    ]
+    namer.dirname = f"{tmp_path}{dirname}"  # VirtualCamera changes it.
+
+    # The images are not written, as if the cameras were still exposing.
+    names = [namer(camera) for camera in cameras * 2]
+    assert names == [tmp_path / f"{name}.fits" for name in expected]

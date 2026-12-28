@@ -241,7 +241,7 @@ Naming images
     >>> image_namer(camera)
     '/data/images/59260/gfa1-0013.fits'
 
-As with the cards, two values can be used in the templates: the ``camera`` instance, and the ``date`` (an astropy `~astropy.time.Time` object) when the image namer is called. The ``num`` placeholder can be used to get the first available number in a sequence of images, ensuring that the new path doesn't collide with any previous image.
+As with the cards, two values can be used in the templates: the ``camera`` instance, and the ``date`` (an astropy `~astropy.time.Time` object) when the image namer is called. The ``num`` placeholder can be used to get the first available number in a sequence of images, ensuring that the new path doesn't collide with any previous image. If several cameras share an image namer, each one has its own sequence, unless their images have the same names.
 
 Modifying the default model and image namer
 -------------------------------------------

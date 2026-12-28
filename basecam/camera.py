@@ -374,7 +374,7 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
                 f"the configuration for camera {name!r}."
             )
 
-        name = camera_params.pop("name", uid)
+        name = camera_params.pop("name", name or uid)
         connected_camera = self.get_camera(name=name, uid=uid)
         if connected_camera:
             self.log(f"camera {name!r} is already connected.", WARNING)
@@ -396,7 +396,10 @@ class CameraSystem(LoggerMixIn, Generic[_T_BaseCamera], metaclass=abc.ABCMeta):
         self.cameras.append(camera)
 
         # Notify event
-        self.notifier.notify(CameraSystemEvent.CAMERA_ADDED, camera_params)
+        self.notifier.notify(
+            CameraSystemEvent.CAMERA_ADDED,
+            {**camera_params, "uid": camera.uid, "name": camera.name},
+        )
 
         return camera
 

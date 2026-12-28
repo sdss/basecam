@@ -14,7 +14,6 @@ import pytest
 from basecam import CameraConnectionError, CameraError, CameraSystemEvent
 
 from .conftest import TEST_CONFIG_FILE, CameraSystemTester, VirtualCamera
-from .markers import bug
 
 
 async def test_load_config():
@@ -223,6 +222,7 @@ async def test_add_camera_from_config(camera_system, system_events):
     event, payload = system_events.call_args.args
     assert event == CameraSystemEvent.CAMERA_ADDED
     assert payload["uid"] == "DEV_12345"
+    assert payload["name"] == "test_camera"
 
 
 async def test_add_camera_overrides_config(camera_system):
@@ -259,17 +259,15 @@ async def test_add_camera_connection_fails(camera_system, mocker):
     assert camera_system.cameras == []
 
 
-@bug("the name of a camera that is not in the configuration is ignored")
 async def test_add_camera_name_and_uid(camera_system):
     # This is the example in the documentation.
     camera = await camera_system.add_camera(name="my_camera", uid="S12345")
     assert (camera.name, camera.uid) == ("my_camera", "S12345")
 
 
-@bug("the event for a new camera does not identify it if it is not configured")
 async def test_add_camera_event_not_in_config(camera_system, system_events):
     await camera_system.add_camera(uid="S12345")
-    assert system_events.call_args.args[1].get("uid") == "S12345"
+    assert system_events.call_args.args[1] == {"uid": "S12345", "name": "S12345"}
 
 
 async def test_remove_camera(camera_system, system_events):

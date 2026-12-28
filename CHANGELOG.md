@@ -37,6 +37,12 @@
   * The commands for the mixins of a camera are added if the mixins are inherited from a parent class, and are not added to other actors in the same process.
   * The replies of `reconnect`, and of `list` without default cameras, do not fail the schema validation. Added the `camera` keyword to the schema.
   * Fix the error messages of `set-default` when the camera is not connected, and of `area`.
+* [#57](https://github.com/sdss/basecam/pull/57):
+  * Cameras that share an `ImageNamer`, such as the default one, have independent sequence numbers if the names of their images are different. The directory is evaluated with the camera that is exposing.
+  * `ImageNamer` accepts `{num}` without a format, and other placeholders after the number.
+  * `ImageNamer` ignores the images of cameras whose name ends the same, for example `bgfa1` and `gfa1`, and does not fail if there are files without a number.
+  * Accept 0 as the sequence number of an exposure.
+  * `CameraSystem.add_camera()` uses the name of a camera that is not in the configuration, and the event `CAMERA_ADDED` always includes the name and UID.
 
 ### ⚙️ Engineering
 

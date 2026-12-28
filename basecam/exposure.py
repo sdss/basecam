@@ -377,7 +377,9 @@ class ImageNamer(object):
         ``num`` in the place where to insert the sequence number. For example,
         ``'test-{num:04d}.fits'`` will produce image names ``test-0001.fits``,
         ``test-0002.fits``, etc. It's also possible to use placeholders for
-        camera values, e.g. ``{camera.name}-{num}.fits``.
+        camera values, e.g. ``{camera.name}-{num}.fits``. If several cameras use
+        the same image namer, each one has its own sequence unless their images
+        have the same names.
     dirname
         The directory for the images. Can include an expression based on the
         ``date`` substitution which is a `~astropy.time.Time.now` object. For
@@ -402,6 +404,9 @@ class ImageNamer(object):
     PosixPath('testdir/my_camera-0002.fits')
     """
 
+    # The placeholder for the sequence number, with or without a format.
+    _NUM_REGEX = re.compile(r"\{num(?:[!:][^{}]*)?\}")
+
     def __init__(
         self,
         basename: str = "{camera.name}-{num:04d}.fits",
@@ -410,7 +415,8 @@ class ImageNamer(object):
         camera: Optional[basecam.camera.BaseCamera] = None,
         reset_sequence: bool = True,
     ):
-        assert re.match(r".+(\{num.+\}).+", basename), "invalid basename."
+        num_match = self._NUM_REGEX.search(basename, 1)
+        assert num_match and num_match.end() < len(basename), "invalid basename."
 
         self._basename: str
         self.basename = basename
@@ -418,9 +424,13 @@ class ImageNamer(object):
         self.dirname: Union[pathlib.Path, str] = pathlib.Path(dirname)
         self.overwrite: bool = overwrite
 
+        # Last number and directory of the current sequence, and of all the others.
         self._last_num: int = 0
-
         self._previous_dirname: str | None = None
+
+        self._sequence: tuple[str, str | None] | None = None
+        self._sequences: dict[tuple[str, str | None], tuple[int, str | None]] = {}
+
         self._reset_sequence = reset_sequence
 
         self.camera = camera
@@ -434,48 +444,75 @@ class ImageNamer(object):
     def basename(self, value: str):
         """Sets the basename."""
         # We want to expand everything except the num first so we "double-escape" it.
-        self._basename = re.sub(r"(\{num.+\})", r"{\1}", value)
+        self._basename = self._NUM_REGEX.sub(r"{\g<0>}", value)
 
-    def get_dirname(self) -> pathlib.Path:
-        """Returns the evaluated dirname."""
+    def get_dirname(
+        self,
+        camera: Optional[basecam.camera.BaseCamera] = None,
+    ) -> pathlib.Path:
+        """Returns the evaluated dirname.
+
+        Parameters
+        ----------
+        camera
+            The camera used to evaluate the directory. If not provided, uses the
+            camera associated with the image namer.
+        """
+
+        camera = camera or self.camera
 
         date = astropy.time.Time.now()
         sjd = get_sjd(raise_error=False)
 
-        dirname = pathlib.Path(
+        return pathlib.Path(
             eval(
                 f'f"{self.dirname}"',
                 {},
-                {"date": date, "camera": self.camera, "sjd": sjd},
+                {"date": date, "camera": camera, "sjd": sjd},
             )
         )
 
-        if self._previous_dirname and self._previous_dirname != str(dirname):
-            if self._reset_sequence:
-                self._last_num = 0
+    def _select_sequence(
+        self,
+        basename: str,
+        camera: Optional[basecam.camera.BaseCamera] = None,
+    ):
+        """Restores the last number and directory for the images of a camera.
 
-        self._previous_dirname = str(dirname)
+        The sequence depends on the names of the images, and not only on the camera,
+        because two cameras whose images have the same names must not use the same
+        number, except if they write to different directories.
+        """
 
-        return dirname
+        use_camera_dir = re.search(r"\{[^{}]*\bcamera\b", str(self.dirname))
+        sequence = (basename, camera.uid if camera and use_camera_dir else None)
 
-    def _get_num(self, basename: str) -> int:
+        if self._sequence is not None and sequence != self._sequence:
+            current = (self._last_num, self._previous_dirname)
+            self._sequences = {**self._sequences, self._sequence: current}
+            self._last_num, self._previous_dirname = self._sequences.get(
+                sequence, (0, None)
+            )
+
+        self._sequence = sequence
+
+    def _get_num(self, basename: str, dirname: pathlib.Path) -> int:
         """Returns the counter value."""
 
         if self.overwrite:
             return self._last_num + 1
 
-        regex = re.compile(re.sub(r"\{num.+\}", "(?P<num>[0-9]*?)", basename))
+        # Match the beginning of the name, but not the end, so that the numbers of
+        # images that have been compressed later (.fits.gz) are not used again.
+        before, *after = map(re.escape, self._NUM_REGEX.split(basename))
+        regex = re.compile(before + "([0-9]+)" + "[0-9]+".join(after))
 
-        dirname = self.get_dirname()
-        all_files = list(map(str, dirname.glob("*")))
+        matches = [regex.match(file.name) for file in dirname.glob("*")]
+        values = [int(match.group(1)) for match in matches if match is not None]
 
-        match_files = list(filter(regex.search, all_files))
-
-        if len(match_files) == 0:
+        if len(values) == 0:
             return self._last_num + 1
 
-        matches = [regex.search(file) for file in match_files]
-        values = [int(match.group(1)) for match in matches if match is not None]
         return max(values) + 1
 
     def __call__(
@@ -491,8 +528,16 @@ class ImageNamer(object):
         else:
             expanded_basename = self.basename.format()
 
-        dirname = self.get_dirname()
-        num = num or self._get_num(expanded_basename)
+        self._select_sequence(expanded_basename, camera)
+
+        dirname = self.get_dirname(camera)
+        if self._previous_dirname and self._previous_dirname != str(dirname):
+            if self._reset_sequence:
+                self._last_num = 0
+        self._previous_dirname = str(dirname)
+
+        if num is None:
+            num = self._get_num(expanded_basename, dirname)
         path = dirname / expanded_basename.format(num=num)
 
         if update_num:
